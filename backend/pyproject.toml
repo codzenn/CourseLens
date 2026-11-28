@@ -7,11 +7,12 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "python-multipart>=0.0.34",
     "uvicorn[standard]>=0.55.0",
+    "webvtt-py>=0.8.0",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
+    "httpx2>=2.16.2",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]

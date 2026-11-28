@@ -1,0 +1,14 @@
+WEBVTT - CourseLens Integration Fixture
+
+NOTE Sample subtitle fixture for parser tests.
+
+intro
+00:00:00.800 --> 00:00:02.400 line:0 align:start
+Welcome to <b>CourseLens</b>.
+
+00:00:02.200 --> 00:00:04.900
+In this lesson, we will build a retrieval-augmented generation application.
+
+00:00:05.100 --> 00:00:07.000
+First, let's understand
+the data flow.
