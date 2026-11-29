@@ -53,3 +53,25 @@ Real database integration tests use a PostgreSQL 17 database with pgvector
 to run them; all test rows are created in a transaction that is rolled back.
 Set `COURSELENS_RUN_QWEN_SMOKE=1` to run actual Qwen inference and tokenizer
 checks (the model may need to be downloaded first).
+
+## RAG Answer Generation
+
+- `RAGAnswerService` accepts the existing retrieval service's `RetrievedChunk`
+  results, bounded conversation history, and a student query.
+- Retrieved chunks are selected as complete sources under a configurable token
+  budget. Transcript text is serialized separately from system instructions
+  and treated as untrusted data.
+- The initial provider is OpenAI Responses with configurable `LLM_MODEL`
+  (default `gpt-6-luna`). Set `OPENAI_API_KEY` in `.env` or the deployment
+  secret store; never commit a real key.
+- The provider returns a strict Pydantic response containing answer text,
+  source chunk IDs, optional sections, and an abstention flag. The backend
+  rejects unknown citations and resolves lesson metadata and millisecond
+  timestamps from the retrieved database results.
+- If no acceptable chunks fit the prompt, generation is skipped and a standard
+  abstention is returned.
+
+See [RAG generation architecture](./docs/rag-generation-architecture.md) and
+[answer prompt policy](./docs/prompts/course-assistant.md). The optional real
+OpenAI provider test runs only when `OPENAI_API_KEY` is configured and
+`COURSELENS_RUN_LLM_INTEGRATION=1`.
