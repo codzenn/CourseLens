@@ -91,6 +91,8 @@ poller/worker before scaling out.
 
 Answers use the existing retrieval and RAG services, preserve course/lesson
 filters, and include database-resolved lesson names and millisecond timestamps.
+Verified sources include the retrieved transcript excerpt used to support the
+answer, along with lesson, section, and timestamp metadata.
 
 ## Operations and tests
 

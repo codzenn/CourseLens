@@ -297,6 +297,7 @@ class RAGAnswerService:
                     end_ms=chunk.end_ms,
                     source_cue_sequences=chunk.source_cue_sequences,
                     chunk_metadata=chunk.chunk_metadata,
+                    excerpt=chunk.content,
                 )
             )
 

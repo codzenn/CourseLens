@@ -107,3 +107,16 @@ either is absent. The current authentication principal is single-owner and is
 not a multi-user identity provider. See [backend API documentation](./docs/backend-api.md)
 for endpoints, upload limits, job retry behavior, migration/backfill guidance,
 and SSE event format.
+
+## Frontend
+
+The Next.js app lives in [`frontend/`](./frontend/README.md). It provides a
+course library, section and lesson organization, subtitle upload/indexing
+progress, and course-scoped chat with verified source cards.
+
+The frontend server proxies requests to FastAPI and injects `API_BEARER_TOKEN`
+server-side. Copy the token from the repository-root `.env` into
+`frontend/.env.local`; never expose it with a `NEXT_PUBLIC_` variable. See the
+[frontend setup guide](./frontend/README.md) for development and test commands.
+The current frontend is private/single-owner only; require real user
+authentication or a trusted access gateway before exposing it publicly.

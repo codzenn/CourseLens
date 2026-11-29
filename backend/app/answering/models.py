@@ -56,6 +56,7 @@ class SourceReference(BaseModel):
     end_ms: int = Field(gt=0)
     source_cue_sequences: list[int]
     chunk_metadata: dict[str, Any]
+    excerpt: str = ""
 
     @model_validator(mode="after")
     def validate_timestamp_range(self):

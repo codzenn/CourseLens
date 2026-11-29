@@ -223,6 +223,7 @@ def test_service_passes_context_history_and_isolates_transcript_from_system_prom
     assert answer.sources[0].start_ms == 12_345
     assert answer.sources[0].end_ms == 15_678
     assert answer.sources[0].chunk_metadata == chunk.chunk_metadata
+    assert answer.sources[0].excerpt == chunk.content
 
 
 def test_fabricated_source_ids_are_rejected():
