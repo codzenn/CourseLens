@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,6 +51,36 @@ class Settings(BaseSettings):
         ge=-1.0,
         le=1.0,
     )
+
+    # Advanced retrieval configuration
+    retrieval_top_k: int = Field(default=5, ge=1, le=100)
+    retrieval_candidate_pool_size: int = Field(default=40, ge=1, le=100)
+    retrieval_rrf_constant: int = Field(default=60, ge=1)
+    retrieval_dense_weight: float = Field(default=1.0, gt=0)
+    retrieval_lexical_weight: float = Field(default=1.0, gt=0)
+    retrieval_strategy: Literal["dense", "lexical", "hybrid"] = "hybrid"
+    retrieval_reranking_enabled: bool = False
+    retrieval_reranker_model: str = Field(
+        default="cross-encoder/ms-marco-MiniLM-L6-v2",
+        min_length=1,
+    )
+    retrieval_reranker_device: str = Field(default="auto", min_length=1)
+    retrieval_reranker_batch_size: int = Field(default=16, ge=1, le=256)
+    retrieval_max_correction_attempts: int = Field(default=1, ge=0, le=2)
+    retrieval_minimum_evidence_similarity: float | None = Field(
+        default=None,
+        ge=-1.0,
+        le=1.0,
+    )
+    retrieval_minimum_reranker_score: float | None = None
+    retrieval_query_transformation_enabled: bool = False
+    retrieval_query_decomposition_enabled: bool = True
+    retrieval_query_history_character_limit: int = Field(default=6_000, ge=1)
+
+    # Optional local trace sink. Content capture requires explicit opt-in.
+    rag_trace_enabled: bool = False
+    rag_trace_path: Path = PROJECT_ROOT / "var" / "rag-traces.jsonl"
+    rag_trace_include_content: bool = False
 
     @property
     def database_url(self) -> URL:

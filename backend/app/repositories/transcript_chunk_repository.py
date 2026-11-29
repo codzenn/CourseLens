@@ -1,9 +1,10 @@
+import re
 from collections.abc import Sequence
 from uuid import UUID
 
 import numpy as np
 from numpy.typing import NDArray
-from sqlalchemy import select
+from sqlalchemy import case, func, literal, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ingestion.chunking.models import (
@@ -23,6 +24,8 @@ class TranscriptChunkRepository:
     """Handles transcript chunk persistence and vector retrieval."""
 
     MAX_TOP_K = 100
+    FTS_LANGUAGE = literal_column("'english'")
+    IDENTIFIER_TOKEN_PATTERN = re.compile(r"[\w./+-]+", re.UNICODE)
 
     @staticmethod
     def _validate_embeddings(
@@ -239,7 +242,7 @@ class TranscriptChunkRepository:
 
         retrieved_chunks = []
 
-        for row in rows:
+        for rank, row in enumerate(rows, start=1):
             distance = float(row["distance"])
             similarity = max(
                 -1.0,
@@ -263,7 +266,129 @@ class TranscriptChunkRepository:
                     lesson_title=row["lesson_title"],
                     distance=distance,
                     similarity=similarity,
+                    dense_rank=rank,
                 )
             )
 
         return retrieved_chunks
+
+    @classmethod
+    def _exact_identifier_terms(cls, query: str) -> list[str]:
+        terms = cls.IDENTIFIER_TOKEN_PATTERN.findall(query)
+        return list(
+            dict.fromkeys(
+                term
+                for term in terms
+                if len(term) > 1
+                and (
+                    any(character.isdigit() for character in term)
+                    or any(character in "._/+-" for character in term)
+                    or term.isupper()
+                    or any(character.isupper() for character in term[1:])
+                )
+            )
+        )
+
+    @staticmethod
+    def _escape_like_term(term: str) -> str:
+        return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    @classmethod
+    async def search_lexical(
+        cls,
+        session: AsyncSession,
+        course_id: UUID,
+        query: str,
+        top_k: int = 5,
+        lesson_id: UUID | None = None,
+    ) -> list[RetrievedChunk]:
+        """Retrieve course-scoped chunks with English FTS and exact identifiers."""
+
+        cls._validate_scope(course_id, lesson_id)
+        cls._validate_top_k(top_k)
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("A non-empty lexical search query is required.")
+
+        normalized_query = query.strip()
+        document_vector = func.to_tsvector(
+            cls.FTS_LANGUAGE,
+            TranscriptChunkORM.content,
+        )
+        search_query = func.plainto_tsquery(cls.FTS_LANGUAGE, normalized_query)
+        fts_match = document_vector.op("@@")(search_query)
+        fts_score = func.ts_rank_cd(document_vector, search_query)
+
+        exact_terms = cls._exact_identifier_terms(normalized_query)
+        exact_matches = [
+            TranscriptChunkORM.content.ilike(
+                f"%{cls._escape_like_term(term)}%",
+                escape="\\",
+            )
+            for term in exact_terms
+        ]
+        exact_match = or_(*exact_matches) if exact_matches else literal(False)
+        lexical_score = (
+            case(
+                (exact_match, literal(1.0)),
+                else_=literal(0.0),
+            )
+            + fts_score
+        )
+
+        statement = (
+            select(
+                TranscriptChunkORM.id.label("chunk_id"),
+                TranscriptChunkORM.content.label("content"),
+                TranscriptChunkORM.start_ms.label("start_ms"),
+                TranscriptChunkORM.end_ms.label("end_ms"),
+                TranscriptChunkORM.token_count.label("token_count"),
+                TranscriptChunkORM.source_cue_sequences.label("source_cue_sequences"),
+                TranscriptChunkORM.chunk_metadata.label("chunk_metadata"),
+                Course.id.label("course_id"),
+                Course.title.label("course_title"),
+                Section.id.label("section_id"),
+                Section.title.label("section_title"),
+                Lesson.id.label("lesson_id"),
+                Lesson.title.label("lesson_title"),
+                lexical_score.label("lexical_score"),
+            )
+            .select_from(TranscriptChunkORM)
+            .join(Lesson, TranscriptChunkORM.lesson_id == Lesson.id)
+            .join(Section, Lesson.section_id == Section.id)
+            .join(Course, Section.course_id == Course.id)
+            .where(
+                Course.id == course_id,
+                or_(fts_match, exact_match),
+            )
+            .order_by(
+                exact_match.desc(),
+                fts_score.desc(),
+                TranscriptChunkORM.id.asc(),
+            )
+            .limit(top_k)
+        )
+        if lesson_id is not None:
+            statement = statement.where(Lesson.id == lesson_id)
+
+        result = await session.execute(statement)
+        rows = result.mappings().all()
+        return [
+            RetrievedChunk(
+                chunk_id=row["chunk_id"],
+                content=row["content"],
+                start_ms=row["start_ms"],
+                end_ms=row["end_ms"],
+                token_count=row["token_count"],
+                source_cue_sequences=row["source_cue_sequences"],
+                chunk_metadata=row["chunk_metadata"],
+                course_id=row["course_id"],
+                course_title=row["course_title"],
+                section_id=row["section_id"],
+                section_title=row["section_title"],
+                lesson_id=row["lesson_id"],
+                lesson_title=row["lesson_title"],
+                lexical_score=float(row["lexical_score"]),
+                lexical_rank=rank,
+            )
+            for rank, row in enumerate(rows, start=1)
+        ]

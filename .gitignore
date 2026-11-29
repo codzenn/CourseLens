@@ -4,6 +4,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+/var/rag-traces.jsonl
 
 # Environment variables
 .env

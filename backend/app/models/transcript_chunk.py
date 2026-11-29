@@ -62,6 +62,11 @@ class TranscriptChunk(UUIDPrimaryKeyMixin, TimestampMixin, Base):
                 "embedding": "vector_cosine_ops",
             },
         ),
+        Index(
+            "ix_transcript_chunks_content_fts_gin",
+            text("to_tsvector('english', content)"),
+            postgresql_using="gin",
+        ),
     )
 
     lesson_id: Mapped[UUID] = mapped_column(

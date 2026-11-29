@@ -199,6 +199,18 @@ def test_postgresql_ingestion_round_trip_course_isolation_and_atomic_rollback():
                     assert "USING hnsw" in index_definition
                     assert "vector_cosine_ops" in index_definition
 
+                    lexical_index_definition = (
+                        await session.execute(
+                            text(
+                                "SELECT indexdef FROM pg_indexes "
+                                "WHERE indexname = "
+                                "'ix_transcript_chunks_content_fts_gin'"
+                            )
+                        )
+                    ).scalar_one()
+                    assert "USING gin" in lexical_index_definition.casefold()
+                    assert "to_tsvector" in lexical_index_definition
+
                     retrieval = TranscriptRetrievalService(
                         embedding_service=embeddings,
                     )
@@ -220,6 +232,27 @@ def test_postgresql_ingestion_round_trip_course_isolation_and_atomic_rollback():
                     ]
                     assert [chunk.similarity for chunk in ranked] == pytest.approx(
                         [1.0, 0.8, 0.0]
+                    )
+                    lexical_ranked = await TranscriptChunkRepository.search_lexical(
+                        session=session,
+                        course_id=course_a.id,
+                        query="relevant passage",
+                        top_k=10,
+                    )
+                    assert [chunk.content for chunk in lexical_ranked] == [
+                        "relevant passage for retrieval."
+                    ]
+                    assert all(
+                        chunk.course_id == course_a.id for chunk in lexical_ranked
+                    )
+                    assert (
+                        await TranscriptChunkRepository.search_lexical(
+                            session=session,
+                            course_id=course_a.id,
+                            query="relevant passage",
+                            lesson_id=lesson_b.id,
+                        )
+                        == []
                     )
                     assert (
                         await TranscriptChunkRepository.search_similar(

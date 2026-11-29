@@ -34,10 +34,14 @@ natural-language questions.
   configurable batches, and replaces that lesson's vectors within one
   transaction. Repository methods flush but never commit.
 - `TranscriptChunkRepository` stores vectors using SQLAlchemy's pgvector
-  `VECTOR(1024)` type and retrieves them by ascending cosine distance. Every
-  search requires a course ID; a lesson ID can further restrict the results.
+  `VECTOR(1024)` type. The original course-scoped cosine retrieval remains the
+  dense baseline. Advanced retrieval can add English PostgreSQL full-text
+  search, weighted reciprocal-rank fusion, and optional cross-encoder
+  reranking; every strategy requires a course ID and supports optional lesson
+  filtering.
 - The initial Alembic migration enables pgvector and creates an HNSW index
-  using `vector_cosine_ops`.
+  using `vector_cosine_ops`. A later additive migration adds the transcript
+  full-text GIN index.
 
 ### Pipeline Validation
 
@@ -75,3 +79,21 @@ See [RAG generation architecture](./docs/rag-generation-architecture.md) and
 [answer prompt policy](./docs/prompts/course-assistant.md). The optional real
 OpenAI provider test runs only when `OPENAI_API_KEY` is configured and
 `COURSELENS_RUN_LLM_INTEGRATION=1`.
+
+## Advanced Retrieval and Evaluation
+
+- `AdvancedRetrievalService` supports dense, lexical, and hybrid search,
+  optional query transformation, cached cross-encoder reranking, and bounded
+  corrective retries. Simple factual queries do not trigger extra LLM calls.
+- The small two-lesson evaluation corpus is synthetic and only smoke-tests the
+  benchmark workflow. It is not representative evidence of retrieval quality.
+  Supply a separate migrated database via `COURSELENS_TEST_DATABASE_URL` and
+  run `uv run --frozen --group dev python -m evaluation.run_retrieval --output evaluation/reports/result.json`
+  from `backend/` to measure the default dense, lexical, and hybrid variants.
+  Reranking and provider-backed rewriting require explicit flags.
+- Optional JSONL traces are disabled by default; query and transcript content
+  remain redacted unless `RAG_TRACE_INCLUDE_CONTENT=true` is explicitly set.
+
+See [advanced retrieval and evaluation](./docs/advanced-retrieval-evaluation.md)
+for configuration, benchmark limitations, manual answer-judgment metrics, and
+trace privacy details.

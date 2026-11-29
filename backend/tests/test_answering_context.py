@@ -88,6 +88,29 @@ def test_context_selects_ranked_whole_sources_without_truncating():
     assert payload["retrieved_sources"][0]["transcript_text"] == best.content
 
 
+def test_context_preserves_fused_or_reranked_result_order():
+    dense_preferred = make_chunk("Dense ranking prefers this source.")
+    fusion_preferred = make_chunk("Hybrid ranking prefers this source.")
+    rerank_preferred = make_chunk("Cross-encoder ranking prefers this source.")
+    fusion_preferred = fusion_preferred.model_copy(update={"fusion_score": 0.08})
+    dense_preferred = dense_preferred.model_copy(update={"fusion_score": 0.02})
+    rerank_preferred = rerank_preferred.model_copy(
+        update={"fusion_score": 0.01, "reranker_score": 4.2}
+    )
+
+    context = ContextBuilder(WordTokenCounter()).build(
+        "Which source ranks first?",
+        [dense_preferred, rerank_preferred, fusion_preferred],
+        token_budget=500,
+    )
+
+    assert [source.chunk_id for source in context.sources] == [
+        rerank_preferred.chunk_id,
+        fusion_preferred.chunk_id,
+        dense_preferred.chunk_id,
+    ]
+
+
 def test_context_deduplicates_overlapping_text_only_for_same_lesson():
     lesson_id = uuid4()
     first = make_chunk(

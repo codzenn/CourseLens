@@ -12,7 +12,11 @@ from app.answering.errors import (
 )
 from app.answering.models import AnswerDraft, AnswerSectionDraft, ConversationMessage
 from app.answering.prompts import COURSE_TUTOR_SYSTEM_PROMPT
-from app.answering.provider import GenerationRequest
+from app.answering.provider import (
+    GenerationRequest,
+    GenerationResult,
+    ProviderTokenUsage,
+)
 from app.answering.service import ABSTENTION_TEXT, RAGAnswerService
 from app.retrieval.schemas import RetrievedChunk
 
@@ -105,6 +109,38 @@ def test_empty_retrieval_abstains_without_calling_provider():
     assert answer.answer == ABSTENTION_TEXT
     assert answer.sources == []
     assert provider.requests == []
+
+
+def test_generation_telemetry_prefers_provider_reported_token_usage():
+    chunk = make_chunk()
+    draft = AnswerDraft(
+        answer="The retrieved evidence supports this.",
+        source_chunk_ids=[str(chunk.chunk_id)],
+        sections=[],
+        abstained=False,
+    )
+    provider = FakeProvider(
+        response=GenerationResult[AnswerDraft](
+            output=draft,
+            usage=ProviderTokenUsage(input_tokens=123, output_tokens=17),
+        )
+    )
+    telemetry = {}
+
+    answer = asyncio.run(
+        make_service(provider).generate(
+            "Question?",
+            [chunk],
+            telemetry=telemetry,
+        )
+    )
+
+    assert answer.abstained is False
+    assert telemetry["input_tokens"] == 123
+    assert telemetry["output_tokens"] == 17
+    assert telemetry["token_counts_estimated"] is False
+    assert telemetry["generation_latency_ms"] >= 0
+    assert "retrieved_sources" in telemetry["context"]
 
 
 def test_retrieval_results_from_multiple_courses_are_rejected():

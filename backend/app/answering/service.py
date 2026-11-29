@@ -1,6 +1,7 @@
 import json
-from collections.abc import Sequence
+from collections.abc import MutableMapping, Sequence
 from math import isfinite
+from time import perf_counter
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -23,7 +24,12 @@ from app.answering.models import (
     SourceReference,
 )
 from app.answering.prompts import COURSE_TUTOR_SYSTEM_PROMPT
-from app.answering.provider import GenerationRequest, LLMMessage, LLMProvider
+from app.answering.provider import (
+    GenerationRequest,
+    GenerationResult,
+    LLMMessage,
+    LLMProvider,
+)
 from app.answering.tokenizer import TiktokenTokenCounter, TokenCounter
 from app.retrieval.schemas import RetrievedChunk
 
@@ -65,6 +71,7 @@ class RAGAnswerService:
         query: str,
         retrieved_chunks: Sequence[RetrievedChunk],
         conversation_history: Sequence[ConversationMessage] = (),
+        telemetry: MutableMapping[str, object] | None = None,
     ) -> GroundedAnswer:
         """Return a structured answer with database-derived source references."""
 
@@ -80,13 +87,19 @@ class RAGAnswerService:
         acceptable_chunks = [
             chunk
             for chunk in retrieved_chunks
-            if isfinite(chunk.similarity)
-            and (
-                self.config.min_source_similarity is None
-                or chunk.similarity >= self.config.min_source_similarity
+            if (chunk.similarity is None and self.config.min_source_similarity is None)
+            or (
+                chunk.similarity is not None
+                and isfinite(chunk.similarity)
+                and (
+                    self.config.min_source_similarity is None
+                    or chunk.similarity >= self.config.min_source_similarity
+                )
             )
         ]
         if not acceptable_chunks:
+            if telemetry is not None:
+                telemetry["abstained"] = True
             return self._abstention()
 
         validated_history = [
@@ -116,7 +129,24 @@ class RAGAnswerService:
             history_token_budget=self.config.history_token_budget,
         )
         if not context.sources:
+            if telemetry is not None:
+                telemetry["abstained"] = True
             return self._abstention()
+
+        if telemetry is not None:
+            telemetry["context"] = context.user_message
+            telemetry["input_tokens"] = (
+                context.token_count
+                + self.token_counter.count_tokens(COURSE_TUTOR_SYSTEM_PROMPT)
+                + self.token_counter.count_tokens(
+                    json.dumps(
+                        AnswerDraft.model_json_schema(),
+                        separators=(",", ":"),
+                    )
+                )
+                + SYSTEM_MESSAGE_OVERHEAD_TOKENS
+            )
+            telemetry["token_counts_estimated"] = True
 
         request = GenerationRequest(
             system_prompt=COURSE_TUTOR_SYSTEM_PROMPT,
@@ -130,8 +160,14 @@ class RAGAnswerService:
             max_output_tokens=self.config.output_token_budget,
         )
 
+        generation_started = perf_counter()
         try:
             generated = await self.provider.generate(request, AnswerDraft)
+            generation_latency_ms = (perf_counter() - generation_started) * 1_000
+            provider_usage = None
+            if isinstance(generated, GenerationResult):
+                provider_usage = generated.usage
+                generated = generated.output
             draft = (
                 generated
                 if isinstance(generated, AnswerDraft)
@@ -142,7 +178,23 @@ class RAGAnswerService:
                 "The provider returned an invalid structured answer."
             ) from exc
 
-        return self._validate_and_resolve(draft, context.sources)
+        if telemetry is not None:
+            telemetry["generation_latency_ms"] = generation_latency_ms
+            telemetry["output_tokens"] = (
+                provider_usage.output_tokens
+                if provider_usage is not None
+                else self.token_counter.count_tokens(
+                    json.dumps(draft.model_dump(), separators=(",", ":"))
+                )
+            )
+            if provider_usage is not None:
+                telemetry["input_tokens"] = provider_usage.input_tokens
+                telemetry["token_counts_estimated"] = False
+
+        answer = self._validate_and_resolve(draft, context.sources)
+        if telemetry is not None:
+            telemetry["abstained"] = answer.abstained
+        return answer
 
     def _validate_and_resolve(
         self,

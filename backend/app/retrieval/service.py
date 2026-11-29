@@ -50,5 +50,6 @@ class TranscriptRetrievalService:
         return [
             result
             for result in results
-            if result.similarity >= self.config.min_similarity
+            if result.similarity is not None
+            and result.similarity >= self.config.min_similarity
         ]

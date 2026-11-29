@@ -18,7 +18,12 @@ from app.answering.errors import (
     LLMStructuredOutputError,
     LLMTimeoutError,
 )
-from app.answering.provider import GenerationRequest, LLMProvider
+from app.answering.provider import (
+    GenerationRequest,
+    GenerationResult,
+    LLMProvider,
+    ProviderTokenUsage,
+)
 
 if TYPE_CHECKING:
     from app.core.config import Settings
@@ -55,7 +60,7 @@ class OpenAIResponsesProvider(LLMProvider):
         self,
         request: GenerationRequest,
         response_model: type[OutputModel],
-    ) -> OutputModel:
+    ) -> GenerationResult[OutputModel]:
         input_messages = [
             {"role": message.role, "content": message.content}
             for message in request.messages
@@ -93,11 +98,24 @@ class OpenAIResponsesProvider(LLMProvider):
             )
 
         try:
-            return response_model.model_validate(response.output_parsed)
+            parsed_output = response_model.model_validate(response.output_parsed)
         except ValidationError as exc:
             raise LLMStructuredOutputError(
                 "OpenAI response did not match the requested schema."
             ) from exc
+        raw_usage = getattr(response, "usage", None)
+        usage = (
+            ProviderTokenUsage(
+                input_tokens=raw_usage.input_tokens,
+                output_tokens=raw_usage.output_tokens,
+            )
+            if raw_usage is not None
+            else None
+        )
+        return GenerationResult[response_model](
+            output=parsed_output,
+            usage=usage,
+        )
 
     async def aclose(self) -> None:
         await self.client.close()

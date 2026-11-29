@@ -81,13 +81,18 @@ class ContextBuilder:
                 "The query exceeds the available input token budget."
             )
 
-        ranked_chunks = sorted(
-            chunks,
-            key=lambda chunk: (
-                chunk.distance if isfinite(chunk.distance) else float("inf"),
-                str(chunk.chunk_id),
-            ),
-        )
+        def rank_key(chunk: RetrievedChunk) -> tuple[float, str]:
+            for score in (
+                chunk.reranker_score,
+                chunk.fusion_score,
+                chunk.similarity,
+                chunk.lexical_score,
+            ):
+                if score is not None and isfinite(score):
+                    return -score, str(chunk.chunk_id)
+            return float("inf"), str(chunk.chunk_id)
+
+        ranked_chunks = sorted(chunks, key=rank_key)
 
         for chunk in ranked_chunks:
             if len(sources) >= self.max_sources:

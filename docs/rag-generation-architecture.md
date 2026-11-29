@@ -29,14 +29,16 @@ Official references:
 
 ## Request flow
 
-1. The application retrieves chunks through the existing
-   `TranscriptRetrievalService`; this milestone does not alter retrieval.
+1. The application supplies retrieved chunks from the dense baseline or the
+   advanced retrieval pipeline. Retrieval configuration and evaluation are
+   documented in [advanced retrieval and evaluation](./advanced-retrieval-evaluation.md).
 2. `RAGAnswerService` filters non-finite similarities and, when configured,
    applies a minimum similarity. If no chunks remain, it returns an abstention
    without contacting an LLM.
-3. `ContextBuilder` ranks by cosine distance, removes repeated overlap from
-   adjacent chunks in the same lesson when possible, and adds only whole chunks
-   that fit. It never truncates transcript text or source metadata. Recent
+3. `ContextBuilder` preserves the active retrieval ranking (cosine similarity,
+   fused score, or reranker score), removes repeated overlap from adjacent
+   chunks in the same lesson when possible, and adds only whole chunks that
+   fit. It never truncates transcript text or source metadata. Recent
    conversation messages have a separate budget.
 4. The builder serializes query and sources as JSON in a user message. The
    system prompt is sent separately as provider instructions. Transcript text

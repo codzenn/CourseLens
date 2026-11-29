@@ -31,9 +31,16 @@ class RetrievedChunk(BaseModel):
 
     chunk_metadata: dict[str, Any]
 
-    distance: float
+    distance: float | None = None
 
-    similarity: float = Field(
+    similarity: float | None = Field(
+        default=None,
         ge=-1.000001,
         le=1.000001,
     )
+
+    dense_rank: int | None = Field(default=None, ge=1)
+    lexical_rank: int | None = Field(default=None, ge=1)
+    lexical_score: float | None = None
+    fusion_score: float | None = None
+    reranker_score: float | None = None

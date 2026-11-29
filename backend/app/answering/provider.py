@@ -25,6 +25,24 @@ class GenerationRequest(BaseModel):
 OutputModel = TypeVar("OutputModel", bound=BaseModel)
 
 
+class ProviderTokenUsage(BaseModel):
+    """Token counts returned by a provider when available."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+
+
+class GenerationResult[OutputModel: BaseModel](BaseModel):
+    """Structured output plus optional provider-reported usage."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    output: OutputModel
+    usage: ProviderTokenUsage | None = None
+
+
 class LLMProvider(Protocol):
     """Async provider interface for schema-constrained text generation."""
 
@@ -32,7 +50,7 @@ class LLMProvider(Protocol):
         self,
         request: GenerationRequest,
         response_model: type[OutputModel],
-    ) -> OutputModel:
+    ) -> OutputModel | GenerationResult[OutputModel]:
         """Return a parsed model matching the supplied response schema."""
         ...
 
