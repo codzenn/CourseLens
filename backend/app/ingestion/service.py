@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from itertools import islice
 from uuid import UUID
 
@@ -48,6 +49,7 @@ class LessonIngestionService:
         session: AsyncSession,
         lesson_id: UUID,
         transcript: ParsedTranscript,
+        progress_callback: Callable[[int], Awaitable[None]] | None = None,
     ) -> int:
         """Replace one lesson's chunks in a single transaction."""
 
@@ -67,6 +69,7 @@ class LessonIngestionService:
             )
 
             chunk_iterator = iter(chunks)
+            processed = 0
             while batch := list(islice(chunk_iterator, self.batch_size)):
                 embeddings = await asyncio.to_thread(
                     self.embedding_service.embed_documents,
@@ -78,5 +81,10 @@ class LessonIngestionService:
                     chunks=batch,
                     embeddings=embeddings,
                 )
+                processed += len(batch)
+                if progress_callback is not None:
+                    await progress_callback(
+                        min(95, 10 + round(85 * processed / len(chunks)))
+                    )
 
         return len(chunks)

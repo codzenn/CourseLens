@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from time import perf_counter
 from typing import Literal
 from uuid import UUID
@@ -206,6 +206,7 @@ class AdvancedRetrievalService:
         *,
         lesson_id: UUID | None = None,
         conversation_history: Sequence[ConversationMessage] = (),
+        after_retrieval: Callable[[], Awaitable[None]] | None = None,
     ) -> AdvancedRAGAnswer:
         retrieval = await self.retrieve(
             session,
@@ -214,6 +215,8 @@ class AdvancedRetrievalService:
             lesson_id=lesson_id,
             conversation_history=conversation_history,
         )
+        if after_retrieval is not None:
+            await after_retrieval()
         telemetry: dict[str, object] = {}
         answer = await answer_service.generate(
             query=query,

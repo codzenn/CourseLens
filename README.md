@@ -97,3 +97,13 @@ OpenAI provider test runs only when `OPENAI_API_KEY` is configured and
 See [advanced retrieval and evaluation](./docs/advanced-retrieval-evaluation.md)
 for configuration, benchmark limitations, manual answer-judgment metrics, and
 trace privacy details.
+
+## Backend API
+
+The FastAPI backend exposes versioned, owner-scoped course management, subtitle
+upload/ingestion jobs, and grounded course chat under `/api/v1`. Configure
+`API_BEARER_TOKEN` and `API_OWNER_ID`; protected API requests fail closed if
+either is absent. The current authentication principal is single-owner and is
+not a multi-user identity provider. See [backend API documentation](./docs/backend-api.md)
+for endpoints, upload limits, job retry behavior, migration/backfill guidance,
+and SSE event format.

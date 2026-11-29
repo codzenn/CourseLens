@@ -12,6 +12,9 @@ def test_all_orm_models_are_registered():
         "sections",
         "lessons",
         "transcript_chunks",
+        "ingestion_jobs",
+        "conversations",
+        "chat_messages",
     }
 
     assert expected_tables.issubset(Base.metadata.tables.keys())

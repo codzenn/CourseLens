@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from uuid import UUID as PythonUUID
 
 from sqlalchemy import String, Text
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -15,6 +17,12 @@ class Course(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Represents an uploaded educational course."""
 
     __tablename__ = "courses"
+
+    owner_id: Mapped[PythonUUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        index=True,
+    )
 
     title: Mapped[str] = mapped_column(
         String(255),

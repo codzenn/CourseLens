@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,6 +35,13 @@ class Settings(BaseSettings):
 
     # SQLAlchemy configuration
     database_echo: bool = False
+
+    # API access is single-owner and fails closed until configured.
+    api_bearer_token: SecretStr | None = None
+    api_owner_id: UUID | None = None
+    api_max_upload_bytes: int = Field(default=5_000_000, ge=1_024)
+    api_max_upload_files: int = Field(default=10, ge=1, le=50)
+    api_max_upload_batch_bytes: int = Field(default=20_000_000, ge=1_024)
 
     # Answer-generation provider configuration
     llm_provider: str = Field(default="openai", min_length=1)
