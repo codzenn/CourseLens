@@ -17,6 +17,8 @@ class TextUnit:
     start_ms: int
     end_ms: int
     cue_sequence: int
+    cue_identifier: str | None
+    cue_settings: str | None
 
 
 class TranscriptChunker:
@@ -109,6 +111,8 @@ class TranscriptChunker:
                             start_ms=cue.start_ms,
                             end_ms=cue.end_ms,
                             cue_sequence=cue.sequence,
+                            cue_identifier=cue.identifier,
+                            cue_settings=cue.settings,
                         )
                     )
 
@@ -129,8 +133,17 @@ class TranscriptChunker:
         self,
         chunk_index: int,
         units: list[TextUnit],
+        transcript: ParsedTranscript,
     ) -> TranscriptChunk:
         text = self._join_text(units)
+        source_cues = {
+            unit.cue_sequence: {
+                "sequence": unit.cue_sequence,
+                "identifier": unit.cue_identifier,
+                "settings": unit.cue_settings,
+            }
+            for unit in units
+        }
 
         return TranscriptChunk(
             chunk_index=chunk_index,
@@ -139,6 +152,13 @@ class TranscriptChunker:
             text=text,
             token_count=self._count_tokens(text),
             source_cue_sequences=sorted({unit.cue_sequence for unit in units}),
+            chunk_metadata={
+                "source_format": transcript.source_format,
+                "language": transcript.language,
+                "source_cues": [
+                    source_cues[sequence] for sequence in sorted(source_cues)
+                ],
+            },
         )
 
     def _find_overlap_start(
@@ -244,6 +264,10 @@ class TranscriptChunker:
                     raise ChunkingError(
                         "Unable to create a chunk within the token limit."
                     )
+                elif candidate_duration > self.config.max_duration_ms:
+                    raise ChunkingError(
+                        "A subtitle cue exceeds the maximum chunk duration."
+                    )
 
                 current_units.append(units[cursor])
                 cursor += 1
@@ -255,6 +279,7 @@ class TranscriptChunker:
                 self._create_chunk(
                     chunk_index=len(chunks),
                     units=current_units,
+                    transcript=transcript,
                 )
             )
 

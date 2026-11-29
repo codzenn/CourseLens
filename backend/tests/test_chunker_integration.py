@@ -140,3 +140,30 @@ Second segment.
 
     # The source captions overlap by 200 milliseconds.
     assert chunks[1].start_ms < chunks[0].end_ms
+
+
+def test_chunker_preserves_vtt_source_identifiers_and_settings():
+    transcript = parse_vtt(
+        """WEBVTT
+
+chapter-cue
+00:00:00.000 --> 00:00:02.000 align:start
+Content with a source cue identifier.
+"""
+    )
+    chunks = TranscriptChunker(
+        WhitespaceTokenCounter(),
+        ChunkingConfig(target_tokens=20, max_tokens=25, overlap_tokens=0),
+    ).chunk(transcript)
+
+    assert chunks[0].chunk_metadata == {
+        "source_format": "vtt",
+        "language": None,
+        "source_cues": [
+            {
+                "sequence": 1,
+                "identifier": "chapter-cue",
+                "settings": "align:start",
+            }
+        ],
+    }

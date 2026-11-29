@@ -3,9 +3,15 @@ name = "courselens-api"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
     "fastapi>=0.165.0",
+    "numpy>=2.5.5",
+    "pgvector>=0.5.1",
     "pydantic-settings>=2.16.3",
     "python-multipart>=0.0.34",
+    "sentence-transformers>=6.3.0",
+    "sqlalchemy[asyncio]>=2.1.9",
     "uvicorn[standard]>=0.55.0",
     "webvtt-py>=0.8.0",
 ]

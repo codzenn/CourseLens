@@ -21,3 +21,35 @@ natural-language questions.
 - Next.js
 - PostgreSQL
 - pgvector
+
+## Embedding and Vector Pipeline
+
+- `Qwen/Qwen3-Embedding-0.6B` is loaded on first use and produces normalized
+  1024-dimensional document and query vectors. Device selection prefers CUDA,
+  then Apple Silicon MPS, and otherwise CPU; the device can be configured.
+- The embedding service exposes Qwen's own tokenizer to the transcript chunker.
+  Chunk token counts, timestamps, subtitle cue sequences, and VTT cue
+  identifiers/settings are preserved with each chunk.
+- `LessonIngestionService` processes one lesson per call, embeds chunks in
+  configurable batches, and replaces that lesson's vectors within one
+  transaction. Repository methods flush but never commit.
+- `TranscriptChunkRepository` stores vectors using SQLAlchemy's pgvector
+  `VECTOR(1024)` type and retrieves them by ascending cosine distance. Every
+  search requires a course ID; a lesson ID can further restrict the results.
+- The initial Alembic migration enables pgvector and creates an HNSW index
+  using `vector_cosine_ops`.
+
+### Pipeline Validation
+
+Run backend tests and linting from `backend/`:
+
+```bash
+uv run --frozen --group dev pytest
+uv run --frozen --group dev ruff check app tests
+```
+
+Real database integration tests use a PostgreSQL 17 database with pgvector
+0.8.7. Set `COURSELENS_TEST_DATABASE_URL` to an already migrated test database
+to run them; all test rows are created in a transaction that is rolled back.
+Set `COURSELENS_RUN_QWEN_SMOKE=1` to run actual Qwen inference and tokenizer
+checks (the model may need to be downloaded first).

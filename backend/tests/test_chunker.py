@@ -169,6 +169,26 @@ def test_chunker_respects_maximum_duration():
     )
 
 
+def test_chunker_rejects_an_individual_cue_over_the_duration_limit():
+    transcript = create_transcript(
+        [
+            (0, 2000, "One subtitle cue."),
+        ]
+    )
+    chunker = TranscriptChunker(
+        WhitespaceTokenCounter(),
+        ChunkingConfig(
+            target_tokens=10,
+            max_tokens=12,
+            overlap_tokens=0,
+            max_duration_ms=1000,
+        ),
+    )
+
+    with pytest.raises(ChunkingError, match="subtitle cue"):
+        chunker.chunk(transcript)
+
+
 def test_chunker_splits_oversized_sentences():
     transcript = create_transcript(
         [

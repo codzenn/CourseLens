@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -50,6 +52,8 @@ class TranscriptChunk(BaseModel):
     token_count: int = Field(gt=0)
 
     source_cue_sequences: list[int] = Field(min_length=1)
+
+    chunk_metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("text")
     @classmethod
