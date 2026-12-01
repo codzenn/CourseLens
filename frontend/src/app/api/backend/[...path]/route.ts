@@ -49,22 +49,26 @@ async function forward(request: NextRequest, context: RouteContext): Promise<Res
     return errorResponse(404, "not_found", "Backend route was not found.");
   }
 
+  let publicUrl: URL;
+  try {
+    publicUrl = process.env.AUTH_URL
+      ? new URL(process.env.AUTH_URL)
+      : request.nextUrl;
+    if (!["http:", "https:"].includes(publicUrl.protocol)) {
+      return errorResponse(503, "proxy_not_configured", "AUTH_URL must use HTTP or HTTPS.");
+    }
+  } catch {
+    return errorResponse(503, "proxy_not_configured", "AUTH_URL must be a valid absolute URL.");
+  }
+
   if (request.method !== "GET") {
     const origin = request.headers.get("origin");
     const fetchSite = request.headers.get("sec-fetch-site");
     if (!origin || fetchSite === "cross-site") {
       return errorResponse(403, "cross_origin_request", "Cross-origin changes are not allowed.");
     }
-    let expectedOrigin: string;
     try {
-      expectedOrigin = process.env.AUTH_URL
-        ? new URL(process.env.AUTH_URL).origin
-        : request.nextUrl.origin;
-    } catch {
-      return errorResponse(503, "proxy_not_configured", "AUTH_URL must be a valid absolute URL.");
-    }
-    try {
-      if (new URL(origin).origin !== expectedOrigin) {
+      if (new URL(origin).origin !== publicUrl.origin) {
         return errorResponse(403, "cross_origin_request", "Cross-origin changes are not allowed.");
       }
     } catch {
@@ -82,6 +86,7 @@ async function forward(request: NextRequest, context: RouteContext): Promise<Res
   const sessionToken = await getToken({
     req: request,
     secret: process.env.AUTH_SECRET,
+    secureCookie: publicUrl.protocol === "https:",
   });
   const token = sessionToken?.apiAccessToken;
   const expiresAt = sessionToken?.apiAccessTokenExpiresAt;

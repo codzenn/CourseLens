@@ -96,6 +96,9 @@ describe("server-side API proxy", () => {
 
     expect(response.status).toBe(200);
     expect(upstreamFetch).toHaveBeenCalledOnce();
+    expect(vi.mocked(getToken)).toHaveBeenCalledWith(
+      expect.objectContaining({ secureCookie: true }),
+    );
   });
 
   it("still rejects changes from a different origin behind a reverse proxy", async () => {
