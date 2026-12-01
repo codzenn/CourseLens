@@ -55,8 +55,16 @@ async function forward(request: NextRequest, context: RouteContext): Promise<Res
     if (!origin || fetchSite === "cross-site") {
       return errorResponse(403, "cross_origin_request", "Cross-origin changes are not allowed.");
     }
+    let expectedOrigin: string;
     try {
-      if (new URL(origin).origin !== request.nextUrl.origin) {
+      expectedOrigin = process.env.AUTH_URL
+        ? new URL(process.env.AUTH_URL).origin
+        : request.nextUrl.origin;
+    } catch {
+      return errorResponse(503, "proxy_not_configured", "AUTH_URL must be a valid absolute URL.");
+    }
+    try {
+      if (new URL(origin).origin !== expectedOrigin) {
         return errorResponse(403, "cross_origin_request", "Cross-origin changes are not allowed.");
       }
     } catch {

@@ -6,6 +6,7 @@ import { POST, GET } from "@/app/api/backend/[...path]/route";
 vi.mock("next-auth/jwt", () => ({ getToken: vi.fn() }));
 
 const originalAuthSecret = process.env.AUTH_SECRET;
+const originalAuthUrl = process.env.AUTH_URL;
 const originalApiUrl = process.env.COURSELENS_API_URL;
 const originalMaxBodyBytes = process.env.API_PROXY_MAX_BODY_BYTES;
 const routeContext = {
@@ -17,6 +18,8 @@ afterEach(() => {
   vi.mocked(getToken).mockReset();
   if (originalAuthSecret === undefined) delete process.env.AUTH_SECRET;
   else process.env.AUTH_SECRET = originalAuthSecret;
+  if (originalAuthUrl === undefined) delete process.env.AUTH_URL;
+  else process.env.AUTH_URL = originalAuthUrl;
   if (originalApiUrl === undefined) delete process.env.COURSELENS_API_URL;
   else process.env.COURSELENS_API_URL = originalApiUrl;
   if (originalMaxBodyBytes === undefined) delete process.env.API_PROXY_MAX_BODY_BYTES;
@@ -58,6 +61,57 @@ describe("server-side API proxy", () => {
         method: "POST",
         body: JSON.stringify({ title: "Not allowed" }),
         headers: { "content-type": "application/json" },
+      }),
+      routeContext,
+    );
+
+    expect(response.status).toBe(403);
+    expect(upstreamFetch).not.toHaveBeenCalled();
+  });
+
+  it("uses the configured public origin when the app is behind a reverse proxy", async () => {
+    process.env.AUTH_URL = "https://courselens.tech";
+    process.env.AUTH_SECRET = "test-auth-secret";
+    vi.mocked(getToken).mockResolvedValue({
+      apiAccessToken: "private-test-token",
+      apiAccessTokenExpiresAt: Math.floor(Date.now() / 1000) + 60,
+    });
+    const upstreamFetch = vi.fn().mockResolvedValue(
+      Response.json({ data: [] }),
+    );
+    vi.stubGlobal("fetch", upstreamFetch);
+
+    const response = await POST(
+      new NextRequest("http://0.0.0.0:3000/api/backend/api/v1/courses", {
+        method: "POST",
+        body: JSON.stringify({ title: "Test course" }),
+        headers: {
+          origin: "https://courselens.tech",
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        },
+      }),
+      routeContext,
+    );
+
+    expect(response.status).toBe(200);
+    expect(upstreamFetch).toHaveBeenCalledOnce();
+  });
+
+  it("still rejects changes from a different origin behind a reverse proxy", async () => {
+    process.env.AUTH_URL = "https://courselens.tech";
+    const upstreamFetch = vi.fn();
+    vi.stubGlobal("fetch", upstreamFetch);
+
+    const response = await POST(
+      new NextRequest("http://0.0.0.0:3000/api/backend/api/v1/courses", {
+        method: "POST",
+        body: JSON.stringify({ title: "Not allowed" }),
+        headers: {
+          origin: "https://attacker.example",
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        },
       }),
       routeContext,
     );
