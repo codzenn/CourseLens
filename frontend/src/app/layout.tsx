@@ -31,12 +31,35 @@ const jetbrainsMono = JetBrains_Mono({
 })
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.AUTH_URL ?? "http://localhost:3000"),
   title: {
     default: "CourseLens — learn from the source",
     template: "%s | CourseLens",
   },
   description:
     "Ask questions across your course transcripts and get grounded answers with cited lesson timestamps.",
+  manifest: "/site.webmanifest",
+  icons: {
+    icon: [
+      { url: "/favicon-32x32.png", type: "image/png", sizes: "32x32" },
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/courselens-mark.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", type: "image/png", sizes: "180x180" }],
+  },
+  openGraph: {
+    title: "CourseLens",
+    description:
+      "Ask questions across course transcripts and get grounded answers with verified timestamps.",
+    type: "website",
+    images: [{ url: "/courselens-logo.svg", width: 286, height: 64, alt: "CourseLens" }],
+  },
+  twitter: {
+    card: "summary",
+    title: "CourseLens",
+    description: "Course-aware answers, grounded in the source.",
+    images: ["/courselens-mark.svg"],
+  },
 }
 
 export const viewport: Viewport = {
