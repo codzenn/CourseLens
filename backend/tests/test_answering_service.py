@@ -241,7 +241,33 @@ def test_fabricated_source_ids_are_rejected():
         asyncio.run(make_service(provider).generate("Question?", [chunk]))
 
 
-def test_non_abstained_answer_requires_citations():
+def test_duplicate_source_ids_are_deduplicated():
+    chunk = make_chunk()
+    chunk_id = str(chunk.chunk_id)
+    provider = FakeProvider(
+        response=AnswerDraft(
+            answer="The retrieved evidence supports this.",
+            source_chunk_ids=[chunk_id, chunk_id],
+            sections=[
+                AnswerSectionDraft(
+                    heading="Evidence",
+                    content="The retrieved evidence supports this.",
+                    source_chunk_ids=[chunk_id, chunk_id],
+                )
+            ],
+            abstained=False,
+        )
+    )
+
+    answer = asyncio.run(make_service(provider).generate("Question?", [chunk]))
+
+    assert [source.chunk_id for source in answer.sources] == [chunk.chunk_id]
+    assert [source.chunk_id for source in answer.sections[0].sources] == [
+        chunk.chunk_id
+    ]
+
+
+def test_non_abstained_answer_without_citations_abstains_safely():
     chunk = make_chunk()
     provider = FakeProvider(
         response=AnswerDraft(
@@ -251,9 +277,21 @@ def test_non_abstained_answer_requires_citations():
             abstained=False,
         )
     )
+    telemetry = {}
 
-    with pytest.raises(InvalidCitationError, match="must cite"):
-        asyncio.run(make_service(provider).generate("Question?", [chunk]))
+    answer = asyncio.run(
+        make_service(provider).generate(
+            "Question?",
+            [chunk],
+            telemetry=telemetry,
+        )
+    )
+
+    assert answer.abstained is True
+    assert answer.answer == ABSTENTION_TEXT
+    assert answer.sources == []
+    assert answer.sections == []
+    assert telemetry["abstained"] is True
 
 
 def test_section_citations_must_cover_the_answer_source_ids():

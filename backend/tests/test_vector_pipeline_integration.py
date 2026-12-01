@@ -208,7 +208,7 @@ def test_postgresql_ingestion_round_trip_course_isolation_and_atomic_rollback():
                             )
                         )
                     ).scalar_one()
-                    assert "USING gin" in lexical_index_definition.casefold()
+                    assert "using gin" in lexical_index_definition.casefold()
                     assert "to_tsvector" in lexical_index_definition
 
                     retrieval = TranscriptRetrievalService(

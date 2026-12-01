@@ -2,11 +2,13 @@ import type {
   ApiEnvelope,
   ChatMessage,
   ChatResponse,
+  Conversation,
   Course,
   CourseListItem,
   IngestionJob,
   Section,
   UploadBatch,
+  Lesson,
 } from "@/lib/types";
 
 const API_ROOT = "/api/backend/api/v1";
@@ -72,6 +74,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return payload.data;
 }
 
+export type ManifestLesson = {
+  section_id: string;
+  title: string;
+  position: number;
+};
+
 export const courseApi = {
   listCourses: () => request<CourseListItem[]>("/courses?limit=100"),
   getCourse: (courseId: string) => request<Course>(`/courses/${courseId}`),
@@ -84,44 +92,108 @@ export const courseApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  createSection: (
-    courseId: string,
-    input: { title: string; position: number },
-  ) =>
+  updateCourse: (courseId: string, input: { title?: string; description?: string | null }) =>
+    request<Course>(`/courses/${courseId}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  deleteCourse: (courseId: string) =>
+    request<void>(`/courses/${courseId}`, { method: "DELETE" }),
+  createSection: (courseId: string, input: { title: string; position: number }) =>
     request<Section>(`/courses/${courseId}/sections`, {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  uploadLessons: (courseId: string, files: File[], manifest: FormData) => {
-    for (const file of files) {
-      manifest.append("files", file);
-    }
-    return request<UploadBatch>(`/courses/${courseId}/lessons/uploads`, {
-      method: "POST",
-      body: manifest,
-    });
-  },
+  updateSection: (
+    courseId: string,
+    sectionId: string,
+    input: { title?: string; position?: number },
+  ) =>
+    request<Section>(`/courses/${courseId}/sections/${sectionId}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  deleteSection: (courseId: string, sectionId: string) =>
+    request<void>(`/courses/${courseId}/sections/${sectionId}`, { method: "DELETE" }),
+  updateLesson: (
+    courseId: string,
+    lessonId: string,
+    input: { title?: string; position?: number; section_id?: string },
+  ) =>
+    request<Lesson>(`/courses/${courseId}/lessons/${lessonId}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  deleteLesson: (courseId: string, lessonId: string) =>
+    request<void>(`/courses/${courseId}/lessons/${lessonId}`, { method: "DELETE" }),
   getIngestionJob: (courseId: string, jobId: string) =>
-    request<IngestionJob>(
-      `/courses/${courseId}/ingestion-jobs/${jobId}`,
-    ),
+    request<IngestionJob>(`/courses/${courseId}/ingestion-jobs/${jobId}`),
   retryIngestionJob: (courseId: string, jobId: string) =>
-    request<IngestionJob>(
-      `/courses/${courseId}/ingestion-jobs/${jobId}/retry`,
-      { method: "POST" },
-    ),
+    request<IngestionJob>(`/courses/${courseId}/ingestion-jobs/${jobId}/retry`, {
+      method: "POST",
+    }),
   getMessages: (conversationId: string) =>
-    request<ChatMessage[]>(
-      `/conversations/${conversationId}/messages?limit=100`,
-    ),
+    request<ChatMessage[]>(`/conversations/${conversationId}/messages?limit=200`),
   getConversation: (conversationId: string) =>
-    request<{
-      id: string;
-      course_id: string;
-      created_at: string;
-      updated_at: string;
-    }>(`/conversations/${conversationId}`),
+    request<Conversation>(`/conversations/${conversationId}`),
 };
+
+/**
+ * Upload subtitle files with progress reporting. Uses XMLHttpRequest because
+ * fetch cannot surface upload progress. The manifest entry order must match the
+ * file order.
+ */
+export function uploadLessons(
+  courseId: string,
+  files: File[],
+  lessons: ManifestLesson[],
+  onProgress?: (percent: number) => void,
+): Promise<UploadBatch> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    for (const file of files) {
+      form.append("files", file);
+    }
+    form.append("manifest", JSON.stringify({ lessons }));
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_ROOT}/courses/${courseId}/lessons/uploads`);
+    xhr.setRequestHeader("Accept", "application/json");
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(xhr.responseText);
+      } catch {
+        reject(new ApiError("The server returned an unexpected response.", xhr.status, "invalid_error_response"));
+        return;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve((payload as ApiEnvelope<UploadBatch>).data);
+        return;
+      }
+      const envelope = payload as ErrorEnvelope;
+      reject(
+        new ApiError(
+          envelope.error?.message ?? `Upload failed (${xhr.status}).`,
+          xhr.status,
+          envelope.error?.code ?? "upload_failed",
+        ),
+      );
+    };
+
+    xhr.onerror = () =>
+      reject(new ApiError("The upload could not reach the CourseLens API.", 0, "network_error"));
+
+    xhr.send(form);
+  });
+}
 
 export async function streamChat(
   courseId: string,
@@ -132,15 +204,12 @@ export async function streamChat(
   },
   onStatus: (status: string) => void,
 ): Promise<ChatResponse> {
-  const response = await fetch(
-    `${API_ROOT}/courses/${courseId}/chat/stream`,
-    {
-      method: "POST",
-      headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-      cache: "no-store",
-    },
-  );
+  const response = await fetch(`${API_ROOT}/courses/${courseId}/chat/stream`, {
+    method: "POST",
+    headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    cache: "no-store",
+  });
 
   if (!response.ok) {
     return throwResponseError(response);

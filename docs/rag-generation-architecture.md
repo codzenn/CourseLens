@@ -49,7 +49,10 @@ Official references:
 6. The backend validates every returned source ID against the exact context,
    checks section-to-source coverage, then creates references from the
    retrieved database records. References include exact lesson, section,
-   source cue, and millisecond timestamp metadata.
+   source cue, and millisecond timestamp metadata. If the model returns a
+   non-abstained answer without top-level citations, the answer is replaced by
+   the standard abstention rather than failing the chat request. Unknown or
+   fabricated source IDs remain validation errors.
 
 `SourceReference` values are the only authoritative citations in the response.
 Model-generated titles, timestamps, or other reference metadata are excluded

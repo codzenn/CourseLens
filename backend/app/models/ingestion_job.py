@@ -5,6 +5,7 @@ from uuid import UUID as PythonUUID
 from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -38,6 +39,11 @@ class IngestionJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "attempts >= 0 AND max_attempts > 0",
             name="ck_ingestion_jobs_attempts",
+        ),
+        Index(
+            "ix_ingestion_jobs_status_created_at",
+            "status",
+            "created_at",
         ),
     )
 

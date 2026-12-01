@@ -1,45 +1,63 @@
+const TWO_DIGITS = { minimumIntegerDigits: 2, useGrouping: false } as const;
+
+/** Render a millisecond offset as HH:MM:SS. */
 export function formatTimestamp(milliseconds: number): string {
-  if (!Number.isFinite(milliseconds) || milliseconds < 0) {
-    throw new RangeError("Timestamp must be a non-negative number of milliseconds.");
+  const safe = Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds : 0;
+  const totalSeconds = Math.floor(safe / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${hours.toLocaleString("en-US", TWO_DIGITS)}:${minutes.toLocaleString("en-US", TWO_DIGITS)}:${seconds.toLocaleString("en-US", TWO_DIGITS)}`;
+}
+
+/** Render a start/end millisecond range as HH:MM:SS – HH:MM:SS. */
+export function formatTimestampRange(startMs: number, endMs: number): string {
+  return `${formatTimestamp(startMs)} – ${formatTimestamp(endMs)}`;
+}
+
+/** Convert a millisecond offset to whole seconds for deep links. */
+export function toSeconds(milliseconds: number): number {
+  return Math.max(0, Math.floor(milliseconds / 1000));
+}
+
+/** Human-friendly duration such as "12m 04s" or "1h 03m". */
+export function formatDuration(milliseconds: number | null): string | null {
+  if (milliseconds === null || !Number.isFinite(milliseconds) || milliseconds <= 0) {
+    return null;
   }
   const totalSeconds = Math.floor(milliseconds / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
-  return [hours, minutes, seconds]
-    .map((value) => String(value).padStart(2, "0"))
-    .join(":");
+  if (hours > 0) {
+    return `${hours}h ${minutes.toString().padStart(2, "0")}m`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds.toString().padStart(2, "0")}s`;
+  }
+  return `${seconds}s`;
 }
 
-export function formatDuration(milliseconds: number | null): string {
-  return milliseconds === null ? "Duration pending" : formatTimestamp(milliseconds);
-}
-
-export function formatBytes(bytes: number): string {
-  return bytes < 1_000_000
-    ? `${Math.max(1, Math.round(bytes / 1000))} KB`
-    : `${(bytes / 1_000_000).toFixed(1)} MB`;
-}
-
-export function validateSubtitleFiles(files: File[]): string | null {
-  if (!files.length) return "Choose at least one subtitle file.";
-  if (files.length > 10) return "Upload a maximum of 10 files at a time.";
-  const totalBytes = files.reduce((total, file) => total + file.size, 0);
-  if (totalBytes > 20_000_000) return "The selected files exceed the 20 MB batch limit.";
-
-  for (const file of files) {
-    if (!/\.(srt|vtt)$/i.test(file.name)) {
-      return `${file.name} is not an SRT or VTT file.`;
-    }
-    if (file.size > 5_000_000) {
-      return `${file.name} exceeds the 5 MB per-file limit.`;
+/**
+ * Resolve a shareable video deep link for a citation when the source metadata
+ * exposes a valid http(s) video URL. Never invents a URL.
+ */
+export function resolveVideoLink(
+  chunkMetadata: Record<string, unknown>,
+  startMs: number,
+): string | null {
+  const candidateKeys = ["video_url", "videoUrl", "source_url", "url"];
+  for (const key of candidateKeys) {
+    const value = chunkMetadata[key];
+    if (typeof value !== "string" || value.length === 0) continue;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+      url.hash = `t=${toSeconds(startMs)}`;
+      return url.toString();
+    } catch {
+      continue;
     }
   }
   return null;
-}
-
-export function excerptFromText(text: string, maxLength = 220): string {
-  const cleaned = text.replace(/\s+/g, " ").trim();
-  if (cleaned.length <= maxLength) return cleaned;
-  return `${cleaned.slice(0, maxLength).trimEnd()}…`;
 }

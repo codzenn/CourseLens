@@ -234,6 +234,12 @@ class ChatRequest(BaseModel):
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("Question cannot be empty.")
+        if any(
+            (ord(character) < 32 and character not in "\n\r\t")
+            or ord(character) == 127
+            for character in cleaned
+        ):
+            raise ValueError("Question contains unsupported control characters.")
         return cleaned
 
 
@@ -303,6 +309,10 @@ COMMON_API_RESPONSES = {
     409: {
         "model": APIErrorResponse,
         "description": "The operation conflicts with existing data or job state.",
+    },
+    429: {
+        "model": APIErrorResponse,
+        "description": "The authenticated request rate limit was exceeded.",
     },
     422: {
         "model": APIErrorResponse,

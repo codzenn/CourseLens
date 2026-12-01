@@ -1,14 +1,46 @@
 import type { NextRequest } from "next/server";
+import { getToken } from "next-auth/jwt";
 
 type RouteContext = {
   params: Promise<{ path: string[] }>;
 };
+
+const DEFAULT_MAX_BODY_BYTES = 25_000_000;
 
 function errorResponse(status: number, code: string, message: string): Response {
   return Response.json(
     { error: { code, message, details: [] } },
     { status },
   );
+}
+
+async function readBodyWithLimit(
+  request: NextRequest,
+  maxBytes: number,
+): Promise<ArrayBuffer> {
+  const reader = request.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel();
+      throw new RangeError("Request body exceeds the configured limit.");
+    }
+    chunks.push(value);
+  }
+
+  const body = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body.buffer;
 }
 
 async function forward(request: NextRequest, context: RouteContext): Promise<Response> {
@@ -32,13 +64,21 @@ async function forward(request: NextRequest, context: RouteContext): Promise<Res
     }
   }
 
-  const token = process.env.API_BEARER_TOKEN;
-  if (!token) {
+  if (!process.env.AUTH_SECRET) {
     return errorResponse(
       503,
       "backend_proxy_not_configured",
-      "Set API_BEARER_TOKEN in frontend/.env.local to connect to CourseLens.",
+      "Authentication is not configured for the CourseLens frontend.",
     );
+  }
+  const sessionToken = await getToken({
+    req: request,
+    secret: process.env.AUTH_SECRET,
+  });
+  const token = sessionToken?.apiAccessToken;
+  const expiresAt = sessionToken?.apiAccessTokenExpiresAt;
+  if (!token || (expiresAt !== undefined && expiresAt <= Math.floor(Date.now() / 1000))) {
+    return errorResponse(401, "authentication_required", "Please sign in again.");
   }
 
   const backendUrl = process.env.COURSELENS_API_URL ?? "http://127.0.0.1:8000";
@@ -62,7 +102,27 @@ async function forward(request: NextRequest, context: RouteContext): Promise<Res
   if (contentType) headers.set("Content-Type", contentType);
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  const body = hasBody ? await request.arrayBuffer() : undefined;
+  const maxBodyBytes = Number(
+    process.env.API_PROXY_MAX_BODY_BYTES ?? DEFAULT_MAX_BODY_BYTES,
+  );
+  if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) {
+    return errorResponse(503, "proxy_not_configured", "The API proxy is not configured.");
+  }
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (contentLength > maxBodyBytes) {
+    return errorResponse(413, "request_too_large", "Request body exceeds the configured limit.");
+  }
+  let body: ArrayBuffer | undefined;
+  if (hasBody) {
+    try {
+      body = await readBodyWithLimit(request, maxBodyBytes);
+    } catch (error) {
+      if (error instanceof RangeError) {
+        return errorResponse(413, "request_too_large", "Request body exceeds the configured limit.");
+      }
+      throw error;
+    }
+  }
 
   let upstream: Response;
   try {

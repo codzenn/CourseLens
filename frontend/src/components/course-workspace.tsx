@@ -1,596 +1,435 @@
-"use client";
+"use client"
 
-import * as Dialog from "@radix-ui/react-dialog";
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import {
-  ArrowLeft,
-  ArrowUpRight,
-  Check,
-  ChevronDown,
-  CircleAlert,
-  FileAudio2,
-  FileText,
-  FolderPlus,
-  LoaderCircle,
-  MessageCircle,
+  ArrowRight,
+  CheckCircle2,
+  Clock3,
+  Layers,
+  Loader2,
+  MessageSquareQuote,
   Plus,
-  RefreshCw,
+  RotateCw,
   UploadCloud,
-  X,
-} from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
-import { courseApi } from "@/lib/api";
-import { formatBytes, formatDuration, validateSubtitleFiles } from "@/lib/format";
-import type { Course, IngestionJob } from "@/lib/types";
+  Video,
+  XCircle,
+} from "lucide-react"
+import { toast } from "sonner"
 
-type UploadEntry = {
-  id: string;
-  file: File;
-  title: string;
-  sectionId: string;
-};
+import { ApiError, courseApi } from "@/lib/api"
+import type { Course, IngestionJob, Lesson, Section } from "@/lib/types"
+import { formatDuration } from "@/lib/format"
+import { ErrorState } from "@/components/states"
+import { UploadDialog } from "@/components/upload-dialog"
+import { Reveal } from "@/components/motion"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 
-function ingestionJobsKey(courseId: string) {
-  return `courselens:ingestion-jobs:${courseId}`;
-}
+const TERMINAL: IngestionJob["status"][] = ["succeeded", "failed"]
 
-function AddSectionDialog({
-  courseId,
-  position,
-  onCreated,
-}: {
-  courseId: string;
-  position: number;
-  onCreated: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const cleanTitle = title.trim();
-    if (!cleanTitle) return;
-    setSaving(true);
-    try {
-      await courseApi.createSection(courseId, { title: cleanTitle, position });
-      setTitle("");
-      setOpen(false);
-      onCreated();
-      toast.success("Section added.");
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not add the section.");
-    } finally {
-      setSaving(false);
-    }
+function JobStatusBadge({ job }: { job: IngestionJob }) {
+  if (job.status === "succeeded") {
+    return (
+      <Badge variant="secondary" className="text-primary">
+        <CheckCircle2 /> Indexed
+      </Badge>
+    )
   }
-
+  if (job.status === "failed") {
+    return (
+      <Badge variant="destructive">
+        <XCircle /> Failed
+      </Badge>
+    )
+  }
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
-        <button className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e5e9f0] bg-white px-3 text-[11px] font-bold text-[#657286] transition hover:border-[#cbd4f5] hover:text-[#4667e8]">
-          <Plus size={14} /> Add section
-        </button>
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-[#172033]/40 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-32px)] max-w-105 -translate-x-1/2 -translate-y-1/2 rounded-[22px] border border-[#e9edf3] bg-white p-6 shadow-[0_24px_70px_rgba(26,39,62,0.22)]">
-          <div className="mb-5 flex items-start justify-between">
-            <div>
-              <Dialog.Title className="text-lg font-bold tracking-[-0.04em] text-[#202b3a]">Add a section</Dialog.Title>
-              <Dialog.Description className="mt-1 text-[12px] text-[#8490a0]">Group related lessons together.</Dialog.Description>
-            </div>
-            <Dialog.Close asChild><button aria-label="Close dialog" className="grid size-8 place-items-center rounded-lg text-[#8993a1] hover:bg-[#f4f6f9]"><X size={17} /></button></Dialog.Close>
-          </div>
-          <form onSubmit={submit} className="space-y-4">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#485567]">Section name</span>
-              <input autoFocus required maxLength={255} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Module 1 — The basics" className="h-11 w-full rounded-xl border border-[#e4e8ee] px-3.5 text-sm focus:border-[#8398f5] focus:outline-none" />
-            </label>
-            <div className="flex justify-end gap-2">
-              <Dialog.Close asChild><button type="button" className="h-9 rounded-lg px-3 text-xs font-semibold text-[#697688] hover:bg-[#f4f6f9]">Cancel</button></Dialog.Close>
-              <button disabled={saving} className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#4667e8] px-3 text-xs font-bold text-white disabled:opacity-70">
-                {saving && <LoaderCircle size={14} className="animate-spin" />}Create section
-              </button>
-            </div>
-          </form>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+    <Badge variant="secondary">
+      <Loader2 className="animate-spin" /> {job.status === "queued" ? "Queued" : "Indexing"}
+    </Badge>
+  )
 }
 
-function StatusBadge({ job }: { job: IngestionJob }) {
-  const succeeded = job.status === "succeeded";
-  const failed = job.status === "failed";
-  const label = succeeded ? "Indexed" : failed ? "Needs attention" : job.status === "processing" ? "Indexing" : "Queued";
+function IngestionPanel({
+  jobs,
+  lessonTitles,
+  onRetry,
+  retrying,
+}: {
+  jobs: IngestionJob[]
+  lessonTitles: Record<string, string>
+  onRetry: (job: IngestionJob) => void
+  retrying: string | null
+}) {
+  if (!jobs.length) return null
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold ${
-      succeeded ? "bg-[#eaf7f1] text-[#378d68]" : failed ? "bg-[#fff0ee] text-[#bd584b]" : "bg-[#eef2ff] text-[#526dd9]"
-    }`}>
-      {succeeded ? <Check size={12} /> : failed ? <CircleAlert size={12} /> : <LoaderCircle size={12} className="animate-spin" />}
-      {label}
-    </span>
-  );
+    <section
+      aria-label="Ingestion jobs"
+      className="workspace-panel p-5 sm:p-6"
+    >
+      <div className="flex items-center gap-2">
+        <span className="size-2 rounded-full bg-primary" />
+        <h2 className="font-heading text-base font-bold tracking-tight">Transcript indexing</h2>
+      </div>
+      <ul className="mt-4 flex flex-col divide-y divide-border">
+        {jobs.map((job) => (
+          <li key={job.id} className="flex flex-wrap items-center gap-3 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">
+                {lessonTitles[job.lesson_id] ?? "Lesson"}
+              </p>
+              {job.status === "failed" && job.error_message ? (
+                <p className="mt-1 text-xs text-destructive">{job.error_message}</p>
+              ) : null}
+              {!TERMINAL.includes(job.status) ? (
+                <div className="mt-2 flex items-center gap-2">
+                  <div
+                    role="progressbar"
+                    aria-label={`Indexing progress for ${lessonTitles[job.lesson_id] ?? "lesson"}`}
+                    aria-valuenow={job.progress_percent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                  >
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width]"
+                      style={{ width: `${job.progress_percent}%` }}
+                    />
+                  </div>
+                  <span className="w-9 shrink-0 text-right text-xs text-muted-foreground">
+                    {job.progress_percent}%
+                  </span>
+                </div>
+              ) : null}
+            </div>
+            <JobStatusBadge job={job} />
+            {job.status === "failed" ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={retrying === job.id}
+                onClick={() => onRetry(job)}
+              >
+                {retrying === job.id ? <Loader2 className="animate-spin" /> : <RotateCw />}
+                Retry
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
 }
 
 export function CourseWorkspace({ courseId }: { courseId: string }) {
-  const [course, setCourse] = useState<Course | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [entries, setEntries] = useState<UploadEntry[]>([]);
-  const [jobs, setJobs] = useState<IngestionJob[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [sectionTitle, setSectionTitle] = useState("");
-  const [creatingSection, setCreatingSection] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const jobsRef = useRef<IngestionJob[]>([]);
-  const loadCourse = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
+  const [course, setCourse] = useState<Course | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [jobs, setJobs] = useState<IngestionJob[]>([])
+  const [retrying, setRetrying] = useState<string | null>(null)
+  const [newSection, setNewSection] = useState("")
+  const [addingSection, setAddingSection] = useState(false)
+
+  const load = useCallback(async () => {
     try {
-      setCourse(await courseApi.getCourse(courseId));
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Could not load this course.";
-      setLoadError(message);
-      toast.error(message);
+      const loaded = await courseApi.getCourse(courseId)
+      setCourse(loaded)
+      setError(null)
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "Could not load this course.")
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  }, [courseId]);
+  }, [courseId])
 
   useEffect(() => {
-    let cancelled = false;
-    courseApi.getCourse(courseId)
-      .then((result) => {
-        if (!cancelled) setCourse(result);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        const message = cause instanceof Error ? cause.message : "Could not load this course.";
-        setLoadError(message);
-        toast.error(message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [courseId]);
-
-  useEffect(() => {
-    jobsRef.current = jobs;
-  }, [jobs]);
-
-  useEffect(() => {
-    let cancelled = false;
-    try {
-      const saved = window.localStorage.getItem(ingestionJobsKey(courseId));
-      if (!saved) return () => { cancelled = true; };
-      const ids: unknown = JSON.parse(saved);
-      if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
-        throw new Error("Saved ingestion progress is invalid.");
-      }
-      Promise.all(ids.map(async (id: string) => {
-        try {
-          return await courseApi.getIngestionJob(courseId, id);
-        } catch {
-          return null;
-        }
-      })).then(async (results) => {
-        if (cancelled) return;
-        const restored = results.filter((job): job is IngestionJob => job !== null);
-        if (restored.length !== ids.length) {
-          toast.error("Some saved ingestion jobs are no longer available.");
-        }
-        setJobs(restored);
-        if (restored.some((job) => job.status === "succeeded")) {
-          setCourse(await courseApi.getCourse(courseId));
-        }
-      }).catch((cause: unknown) => {
-        if (!cancelled) {
-          toast.error(cause instanceof Error ? cause.message : "Could not restore ingestion progress.");
-        }
-      });
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not read saved ingestion progress.");
+    const run = async () => {
+      await load()
     }
-    return () => { cancelled = true; };
-  }, [courseId]);
+    void run()
+  }, [load])
 
-  useEffect(() => {
-    const timer = window.setInterval(async () => {
-      const active = jobsRef.current.filter((job) => job.status === "queued" || job.status === "processing");
-      if (!active.length) return;
-      try {
-        const refreshed = await Promise.all(
-          active.map((job) => courseApi.getIngestionJob(courseId, job.id)),
-        );
-        const justSucceeded = refreshed.some((next) => {
-          const previous = active.find((job) => job.id === next.id);
-          return next.status === "succeeded" && previous?.status !== "succeeded";
-        });
-        setJobs((current) => current.map((job) => refreshed.find((next) => next.id === job.id) ?? job));
-        if (justSucceeded) setCourse(await courseApi.getCourse(courseId));
-      } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : "Could not refresh ingestion progress.");
-      }
-    }, 2500);
-    return () => window.clearInterval(timer);
-  }, [courseId]);
-
-  const sections = course?.sections ?? [];
-  const lessonCount = sections.reduce((sum, section) => sum + section.lessons.length, 0);
-
-  function addFiles(files: File[]) {
-    setFileError(null);
-    const combined = [...entries.map((entry) => entry.file), ...files];
-    const validation = validateSubtitleFiles(combined);
-    if (validation) {
-      setFileError(validation);
-      return;
-    }
-    const defaultSection = sections[0]?.id ?? "";
-    setEntries((current) => [
-      ...current,
-      ...files.map((file, index) => ({
-        id: `${file.name}-${file.size}-${Date.now()}-${index}`,
-        file,
-        title: file.name.replace(/\.(srt|vtt)$/i, ""),
-        sectionId: defaultSection,
-      })),
-    ]);
+  const retry = () => {
+    setLoading(true)
+    void load()
   }
 
-  async function addSectionInline() {
-    const title = sectionTitle.trim();
-    if (!title) return;
-    setCreatingSection(true);
+  const lessonTitles = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const section of course?.sections ?? []) {
+      for (const lesson of section.lessons) map[lesson.id] = lesson.title
+    }
+    return map
+  }, [course])
+
+  const activeJobs = useMemo(
+    () => jobs.filter((job) => !TERMINAL.includes(job.status)),
+    [jobs],
+  )
+
+  // Poll non-terminal jobs until they settle, then refresh the course tree.
+  useEffect(() => {
+    if (!activeJobs.length) return
+    let cancelled = false
+    const tick = async () => {
+      const results = await Promise.allSettled(
+        activeJobs.map((job) => courseApi.getIngestionJob(courseId, job.id)),
+      )
+      if (cancelled) return
+      const settled: IngestionJob[] = []
+      let allDone = true
+      results.forEach((result, index) => {
+        if (result.status === "fulfilled") {
+          settled.push(result.value)
+          if (!TERMINAL.includes(result.value.status)) allDone = false
+        } else {
+          settled.push(activeJobs[index])
+          allDone = false
+        }
+      })
+      setJobs((current) =>
+        current.map((job) => settled.find((updated) => updated.id === job.id) ?? job),
+      )
+      if (allDone) {
+        setCourse(await courseApi.getCourse(courseId).catch(() => null))
+        toast.success("Indexing finished")
+      }
+    }
+    const timer = setInterval(() => void tick(), 2000)
+    void tick()
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [activeJobs, courseId])
+
+  const handleUploaded = (created: IngestionJob[], sections: Section[]) => {
+    setJobs((current) => [...created, ...current])
+    setCourse((current) => (current ? { ...current, sections } : current))
+  }
+
+  const handleRetry = async (job: IngestionJob) => {
+    setRetrying(job.id)
     try {
-      const section = await courseApi.createSection(courseId, {
+      const updated = await courseApi.retryIngestionJob(courseId, job.id)
+      setJobs((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+      toast.success("Retrying lesson indexing")
+    } catch (caught) {
+      toast.error(caught instanceof ApiError ? caught.message : "Could not retry this lesson.")
+    } finally {
+      setRetrying(null)
+    }
+  }
+
+  const handleAddSection = async () => {
+    const title = newSection.trim()
+    if (!title || !course) return
+    setAddingSection(true)
+    try {
+      const created = await courseApi.createSection(course.id, {
         title,
-        position: sections.length,
-      });
-      setCourse((current) => current
-        ? { ...current, sections: [...current.sections, section].sort((a, b) => a.position - b.position) }
-        : current);
-      setEntries((current) => current.map((entry) => entry.sectionId ? entry : { ...entry, sectionId: section.id }));
-      setSectionTitle("");
-      toast.success("Section added.");
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not add the section.");
+        position: course.sections.length,
+      })
+      setCourse((current) =>
+        current ? { ...current, sections: [...current.sections, created] } : current,
+      )
+      setNewSection("")
+      toast.success("Section added")
+    } catch (caught) {
+      toast.error(caught instanceof ApiError ? caught.message : "Could not add the section.")
     } finally {
-      setCreatingSection(false);
-    }
-  }
-
-  async function startUpload() {
-    if (!course || !entries.length) return;
-    if (!sections.length || entries.some((entry) => !entry.sectionId)) {
-      setFileError("Choose a section for every lesson before uploading.");
-      return;
-    }
-    const validation = validateSubtitleFiles(entries.map((entry) => entry.file));
-    if (validation) {
-      setFileError(validation);
-      return;
-    }
-    const positions = new Map<string, number>();
-    for (const section of sections) {
-      positions.set(section.id, section.lessons.length);
-    }
-    const manifest = new FormData();
-    manifest.append(
-      "manifest",
-      JSON.stringify({
-        lessons: entries.map((entry) => {
-          const position = positions.get(entry.sectionId) ?? 0;
-          positions.set(entry.sectionId, position + 1);
-          return { section_id: entry.sectionId, title: entry.title.trim(), position };
-        }),
-      }),
-    );
-
-    setUploading(true);
-    setFileError(null);
-    try {
-      const batch = await courseApi.uploadLessons(
-        courseId,
-        entries.map((entry) => entry.file),
-        manifest,
-      );
-      const nextJobs = [
-        ...batch.jobs.filter((job) => !jobs.some((existing) => existing.id === job.id)),
-        ...jobs,
-      ].slice(0, 25);
-      setJobs(nextJobs);
-      try {
-        window.localStorage.setItem(
-          ingestionJobsKey(courseId),
-          JSON.stringify(nextJobs.map((job) => job.id)),
-        );
-      } catch {
-        toast.error("Upload started, but this browser could not save its progress shortcut.");
-      }
-      setEntries([]);
-      toast.success(
-        batch.reused
-          ? `Upload accepted. ${batch.reused} existing lesson${batch.reused === 1 ? " was" : "s were"} reused.`
-          : "Upload accepted. Lesson indexing has started.",
-      );
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Could not upload the selected files.";
-      setFileError(message);
-      toast.error(message);
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function retryJob(jobId: string) {
-    try {
-      const job = await courseApi.retryIngestionJob(courseId, jobId);
-      setJobs((current) => current.map((existing) => existing.id === job.id ? job : existing));
-      toast.success("Lesson retry started.");
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not retry this lesson.");
+      setAddingSection(false)
     }
   }
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-310 animate-pulse px-5 py-10 sm:px-8">
-        <div className="mb-6 h-4 w-32 rounded bg-[#e8ebf0]" />
-        <div className="mb-3 h-9 w-1/2 rounded bg-[#e8ebf0]" />
-        <div className="h-4 w-2/3 rounded bg-[#edf0f4]" />
-        <div className="mt-10 h-64 rounded-2xl bg-white" />
+      <div className="workspace-page">
+        <Skeleton className="h-4 w-24" />
+        <Skeleton className="mt-4 h-10 w-1/2" />
+        <Skeleton className="mt-4 h-4 w-2/3" />
+        <Skeleton className="mt-8 h-64 rounded-2xl" />
       </div>
-    );
+    )
   }
 
-  if (loadError || !course) {
+  if (error || !course) {
     return (
-      <div className="mx-auto max-w-175 px-5 py-20 text-center">
-        <CircleAlert size={28} className="mx-auto text-[#c66a5e]" />
-        <h1 className="mt-4 text-xl font-bold text-[#263244]">Course unavailable</h1>
-        <p role="alert" className="mt-2 text-sm text-[#8490a0]">{loadError ?? "This course could not be found."}</p>
-        <div className="mt-5 flex justify-center gap-3">
-          <button onClick={() => void loadCourse()} className="rounded-xl bg-[#4667e8] px-4 py-2.5 text-xs font-bold text-white">Try again</button>
-          <Link href="/" className="rounded-xl border border-[#e5e9f0] px-4 py-2.5 text-xs font-bold text-[#657286]">Back to library</Link>
-        </div>
+      <div className="workspace-page">
+        <ErrorState message={error ?? "Course not found."} onRetry={retry} />
       </div>
-    );
+    )
   }
+
+  const totalLessons = course.sections.reduce(
+    (total, section) => total + section.lessons.length,
+    0,
+  )
 
   return (
-    <div className="mx-auto max-w-310 px-5 pb-16 pt-7 sm:px-8 sm:pt-9 xl:px-12">
-      <Link href="/" className="mb-6 inline-flex items-center gap-2 text-[12px] font-semibold text-[#8490a0] transition hover:text-[#4667e8]">
-        <ArrowLeft size={15} /> Course library
-      </Link>
+    <div className="workspace-page">
+      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <Link href="/library" className="transition-colors hover:text-foreground">
+          Library
+        </Link>
+        <span aria-hidden="true">/</span>
+        <span className="text-foreground">{course.title}</span>
+      </nav>
 
-      <section className="mb-7 overflow-hidden rounded-3xl border border-[#e8ebf0] bg-white">
-        <div className="relative px-5 py-6 sm:px-8 sm:py-7">
-          <div aria-hidden className="absolute -right-4 -top-20 size-56 rounded-full bg-[#f0f3ff] opacity-70 blur-2xl" />
-          <div className="relative flex flex-col justify-between gap-5 md:flex-row md:items-end">
-            <div className="max-w-2xl">
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-[#f0f3ff] px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-[#526dd9]">
-                <span className="size-1.5 rounded-full bg-[#6684f4]" /> Course workspace
-              </div>
-              <h1 className="wrap-break-word text-[27px] font-bold tracking-tighter text-[#202b3a] sm:text-[34px]">{course.title}</h1>
-              <p className="mt-2 max-w-xl text-[13px] leading-6 text-[#8490a0]">
-                {course.description || "Organize your lessons and explore course concepts with grounded answers."}
+      <header className="workspace-panel mt-5 grid gap-7 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+        <div className="min-w-0">
+          <p className="eyebrow">Course space</p>
+          <h1 className="mt-3 max-w-4xl wrap-break-word font-display text-3xl font-semibold tracking-[-0.06em] sm:text-5xl">
+            {course.title}
+          </h1>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground sm:text-base">
+            {course.description ?? "Bring your lessons together and make room for better questions."}
+          </p>
+          <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-t border-border pt-4">
+            <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <Layers className="size-3.5 text-primary" />
+              <strong className="text-foreground">{course.sections.length}</strong>
+              section{course.sections.length === 1 ? "" : "s"}
+            </span>
+            <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <Video className="size-3.5 text-primary" />
+              <strong className="text-foreground">{totalLessons}</strong>
+              lesson{totalLessons === 1 ? "" : "s"}
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2 lg:justify-end">
+          <Button variant="outline" size="lg" className="h-11 rounded-xl px-4" onClick={() => setUploadOpen(true)}>
+            <UploadCloud />
+            Upload transcripts
+          </Button>
+          <Button asChild size="lg" className="h-11 rounded-xl px-4">
+            <Link href={`/courses/${course.id}/chat`}>
+              <MessageSquareQuote />
+              Ask CourseLens
+            </Link>
+          </Button>
+        </div>
+      </header>
+
+      <div className="mt-6 flex flex-col gap-5">
+        <IngestionPanel
+          jobs={jobs}
+          lessonTitles={lessonTitles}
+          onRetry={(job) => void handleRetry(job)}
+          retrying={retrying}
+        />
+
+        <section aria-label="Course contents" className="workspace-panel p-5 sm:p-7">
+          <div className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="eyebrow">Your material</p>
+              <h2 className="mt-1.5 font-heading text-lg font-bold tracking-tight">Sections &amp; lessons</h2>
+            </div>
+            <form
+              className="flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void handleAddSection()
+              }}
+            >
+              <Input
+                value={newSection}
+                onChange={(event) => setNewSection(event.target.value)}
+                placeholder="Add a section"
+                maxLength={255}
+                aria-label="New section title"
+                className="h-10 w-full rounded-xl bg-background sm:w-56"
+              />
+              <Button type="submit" variant="outline" className="h-10 rounded-xl" disabled={addingSection || !newSection.trim()}>
+                {addingSection ? <Loader2 className="animate-spin" /> : <Plus />}
+                Add
+              </Button>
+            </form>
+          </div>
+
+          {course.sections.length === 0 ? (
+            <div className="mt-6 rounded-2xl border border-dashed border-border bg-background/70 px-6 py-12 text-center">
+              <span className="mx-auto grid size-11 place-items-center rounded-xl bg-accent text-primary">
+                <Layers className="size-5" />
+              </span>
+              <p className="mt-4 font-heading text-sm font-bold">Start with a section</p>
+              <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-muted-foreground">
+                Organize the course into sections, then add transcript files to build your study space.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="rounded-xl border border-[#e8ebf0] bg-white px-3.5 py-2.5">
-                <p className="text-[10px] text-[#98a2af]">Sections</p>
-                <p className="mt-0.5 text-sm font-bold text-[#2b3748]">{sections.length}</p>
-              </div>
-              <div className="rounded-xl border border-[#e8ebf0] bg-white px-3.5 py-2.5">
-                <p className="text-[10px] text-[#98a2af]">Lessons</p>
-                <p className="mt-0.5 text-sm font-bold text-[#2b3748]">{lessonCount}</p>
-              </div>
-              <Link href={`/courses/${courseId}/chat`} className="inline-flex h-11.5 items-center gap-2 rounded-xl bg-[#4667e8] px-4 text-[12px] font-bold text-white transition hover:bg-[#3352cc]">
-                <MessageCircle size={16} /> Ask a question <ArrowUpRight size={14} />
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
-        <section className="rounded-[22px] border border-[#e8ebf0] bg-white p-5 sm:p-6">
-          <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-[16px] font-bold tracking-[-0.035em] text-[#263244]">Lesson library</h2>
-                <span className="rounded-full bg-[#f1f3f6] px-2 py-0.5 text-[10px] font-bold text-[#778394]">{lessonCount}</span>
-              </div>
-              <p className="mt-1 text-[11px] text-[#909aa8]">Add sections and upload subtitle transcripts.</p>
-            </div>
-            <AddSectionDialog courseId={courseId} position={sections.length} onCreated={() => void loadCourse()} />
-          </div>
-
-          {sections.length ? (
-            <div className="space-y-3">
-              {sections.map((section) => (
-                <div key={section.id} className="overflow-hidden rounded-xl border border-[#edf0f4]">
-                  <div className="flex items-center gap-2 bg-[#fbfcfd] px-3.5 py-3">
-                    <span className="grid size-7 place-items-center rounded-lg bg-[#edf1ff] text-[#5b73da]"><FolderPlus size={14} /></span>
-                    <h3 className="min-w-0 flex-1 truncate text-[12px] font-bold text-[#3a4657]">{section.title}</h3>
-                    <span className="text-[10px] font-medium text-[#98a2af]">{section.lessons.length} lessons</span>
-                    <ChevronDown size={14} className="text-[#aab2bd]" />
-                  </div>
-                  {section.lessons.length ? (
-                    <div className="divide-y divide-[#f1f3f6]">
-                      {section.lessons.map((lesson) => (
-                        <div key={lesson.id} className="flex items-center gap-3 px-3.5 py-3">
-                          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#f5f6f8] text-[#7d8a9b]"><FileAudio2 size={15} /></span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[11px] font-semibold text-[#4c5869]">{lesson.title}</p>
-                            <p className="mt-0.5 truncate text-[10px] text-[#a2aab5]">{lesson.original_filename} · {lesson.source_format.toUpperCase()}</p>
-                          </div>
-                          <span className="hidden text-[10px] text-[#929cab] sm:block">{formatDuration(lesson.duration_ms)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="px-3.5 py-3 text-[11px] text-[#a0a9b6]">No lessons in this section yet.</p>
-                  )}
-                </div>
-              ))}
-            </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-[#dfe4eb] px-4 py-8 text-center">
-              <FolderPlus size={22} className="mx-auto text-[#a3afbf]" />
-              <p className="mt-2 text-xs font-semibold text-[#697688]">Start by adding a section</p>
-              <p className="mt-1 text-[11px] text-[#9aa4b1]">Sections keep your lessons organized by module.</p>
-            </div>
-          )}
-        </section>
-
-        <div className="space-y-5">
-          <section className="rounded-[22px] border border-[#e8ebf0] bg-white p-5 sm:p-6">
-            <div className="mb-4 flex items-start gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#edf1ff] text-[#536fe6]"><UploadCloud size={18} /></span>
-              <div>
-                <h2 className="text-[15px] font-bold tracking-[-0.03em] text-[#263244]">Upload lessons</h2>
-                <p className="mt-1 text-[11px] leading-5 text-[#8b96a5]">Add SRT or VTT transcripts to make this course searchable.</p>
-              </div>
-            </div>
-
-            {sections.length === 0 && (
-              <div className="mb-4 rounded-xl bg-[#fff8ee] p-3 text-[11px] leading-5 text-[#9a6d2d]">
-                Add a section before uploading lesson transcripts.
-              </div>
-            )}
-
-            <div
-              role="button"
-              tabIndex={0}
-              aria-label="Choose SRT or VTT subtitle files"
-              onClick={() => inputRef.current?.click()}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  inputRef.current?.click();
-                }
-              }}
-              onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(event) => {
-                event.preventDefault();
-                setDragging(false);
-                addFiles(Array.from(event.dataTransfer.files));
-              }}
-              className={`cursor-pointer rounded-2xl border border-dashed px-4 py-7 text-center transition ${
-                dragging ? "border-[#8097f7] bg-[#f2f5ff]" : "border-[#dfe4eb] bg-[#fbfcfd] hover:border-[#aab9f7] hover:bg-[#fafbff]"
-              } ${sections.length === 0 ? "pointer-events-none opacity-50" : ""}`}
-            >
-              <input
-                ref={inputRef}
-                type="file"
-                accept=".srt,.vtt,text/vtt,application/x-subrip"
-                multiple
-                hidden
-                onChange={(event) => {
-                  addFiles(Array.from(event.target.files ?? []));
-                  event.target.value = "";
-                }}
-              />
-              <span className="mx-auto grid size-10 place-items-center rounded-xl bg-white text-[#6179e6] shadow-sm"><UploadCloud size={20} /></span>
-              <p className="mt-3 text-[11px] font-bold text-[#4a5668]">Drop files here or <span className="text-[#4667e8]">browse</span></p>
-              <p className="mt-1 text-[10px] text-[#9aa4b1]">SRT or VTT · up to 5 MB per file</p>
-            </div>
-
-            {fileError && <p role="alert" className="mt-3 rounded-lg bg-[#fff1ef] px-3 py-2 text-[11px] leading-5 text-[#b74a3d]">{fileError}</p>}
-
-            {sections.length === 0 && (
-              <div className="mt-3 flex gap-2">
-                <input value={sectionTitle} maxLength={255} onChange={(event) => setSectionTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addSectionInline(); } }} placeholder="New section name" aria-label="New section name" className="h-9 min-w-0 flex-1 rounded-lg border border-[#e5e9f0] px-3 text-[11px] focus:border-[#8398f5] focus:outline-none" />
-                <button onClick={() => void addSectionInline()} disabled={creatingSection || !sectionTitle.trim()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#edf1ff] px-3 text-[11px] font-bold text-[#4a65d5] disabled:opacity-50">
-                  {creatingSection ? <LoaderCircle size={13} className="animate-spin" /> : <Plus size={13} />}Create
-                </button>
-              </div>
-            )}
-
-            {entries.length > 0 && (
-              <div className="mt-4 space-y-2">
-                <div className="flex items-center justify-between">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-[#8792a1]">Selected files · {entries.length}</p>
-                  <button onClick={() => { setEntries([]); setFileError(null); }} className="text-[10px] font-semibold text-[#9ba4b1] hover:text-[#c05a4d]">Clear all</button>
-                </div>
-                {entries.map((entry) => (
-                  <div key={entry.id} className="rounded-xl border border-[#edf0f4] bg-white p-3">
-                    <div className="flex items-center gap-2">
-                      <FileText size={14} className="shrink-0 text-[#7384ca]" />
-                      <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-[#4c5869]">{entry.file.name}</span>
-                      <span className="shrink-0 text-[10px] text-[#a1aab5]">{formatBytes(entry.file.size)}</span>
-                      <button aria-label={`Remove ${entry.file.name}`} onClick={() => setEntries((current) => current.filter((item) => item.id !== entry.id))} className="grid size-6 shrink-0 place-items-center rounded-md text-[#a1aab5] hover:bg-[#fff1ef] hover:text-[#bc594e]"><X size={13} /></button>
-                    </div>
-                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      <input value={entry.title} maxLength={255} onChange={(event) => setEntries((current) => current.map((item) => item.id === entry.id ? { ...item, title: event.target.value } : item))} aria-label={`Lesson title for ${entry.file.name}`} className="h-8 min-w-0 rounded-lg border border-[#e8ebf0] px-2.5 text-[10px] text-[#4c5869] focus:border-[#9aaafa] focus:outline-none" />
-                      <select value={entry.sectionId} onChange={(event) => setEntries((current) => current.map((item) => item.id === entry.id ? { ...item, sectionId: event.target.value } : item))} aria-label={`Section for ${entry.file.name}`} className="h-8 min-w-0 rounded-lg border border-[#e8ebf0] bg-white px-2.5 text-[10px] text-[#657286] focus:border-[#9aaafa] focus:outline-none">
-                        <option value="" disabled>Select section</option>
-                        {sections.map((section) => <option key={section.id} value={section.id}>{section.title}</option>)}
-                      </select>
-                    </div>
-                  </div>
-                ))}
-                <button
-                  onClick={() => void startUpload()}
-                  disabled={uploading}
-                  className="mt-2 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#4667e8] text-[12px] font-bold text-white transition hover:bg-[#3352cc] disabled:cursor-not-allowed disabled:opacity-70"
-                >
-                  {uploading ? <LoaderCircle size={15} className="animate-spin" /> : <UploadCloud size={15} />}
-                  {uploading ? "Uploading…" : `Upload ${entries.length} ${entries.length === 1 ? "lesson" : "lessons"}`}
-                </button>
-              </div>
-            )}
-          </section>
-
-          {jobs.length > 0 && (
-            <section aria-live="polite" className="rounded-[22px] border border-[#e8ebf0] bg-white p-5 sm:p-6">
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <h2 className="text-[14px] font-bold tracking-[-0.03em] text-[#263244]">Indexing progress</h2>
-                  <p className="mt-1 text-[10px] text-[#919ba9]">Lessons become searchable when indexing completes.</p>
-                </div>
-                <RefreshCw size={15} className="text-[#a2aab6]" />
-              </div>
-              <div className="space-y-3">
-                {jobs.map((job) => {
-                  const lesson = sections.flatMap((section) => section.lessons).find((item) => item.id === job.lesson_id);
-                  return (
-                    <div key={job.id} className="rounded-xl border border-[#edf0f4] p-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <p className="min-w-0 truncate text-[11px] font-semibold text-[#4a5668]">{lesson?.title ?? "New lesson"}</p>
-                        <StatusBadge job={job} />
+            <ul className="mt-5 flex flex-col gap-3">
+              {course.sections.map((section, index) => (
+                <Reveal as="li" key={section.id} delay={Math.min(index, 5) * 45}>
+                  <div className="rounded-xl border border-border bg-background/55 p-4 sm:p-5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-primary">
+                          <Layers className="size-4" />
+                        </span>
+                        <h3 className="truncate text-sm font-bold">{section.title}</h3>
                       </div>
-                      {(job.status === "queued" || job.status === "processing") && (
-                        <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[#eef1f5]">
-                          <div className="h-full rounded-full bg-[#6684f4] transition-all" style={{ width: `${job.progress_percent}%` }} />
-                        </div>
-                      )}
-                      {job.status === "failed" && (
-                        <div className="mt-2 flex items-start justify-between gap-2">
-                          <p className="line-clamp-2 text-[10px] leading-4 text-[#a66a60]">{job.error_message || "Indexing did not complete."}</p>
-                          <button onClick={() => void retryJob(job.id)} className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-[#536fe6] hover:underline">
-                            <RefreshCw size={11} /> Retry
-                          </button>
-                        </div>
-                      )}
-                      {job.status === "processing" && <p className="mt-1.5 text-right text-[9px] text-[#9aa4b1]">{job.progress_percent}%</p>}
+                      <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[0.68rem] font-medium text-muted-foreground">
+                        {section.lessons.length} lesson{section.lessons.length === 1 ? "" : "s"}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            </section>
+                    {section.lessons.length ? (
+                      <ul className="mt-3 flex flex-col divide-y divide-border/80">
+                        {section.lessons.map((lesson: Lesson) => (
+                          <li key={lesson.id} className="flex items-center gap-3 py-3">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-card text-primary ring-1 ring-border/70">
+                              <Video className="size-4" />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-sm font-medium">{lesson.title}</span>
+                            <span className="rounded-md bg-muted px-2 py-1 text-[0.62rem] font-semibold tracking-wide text-muted-foreground">
+                              {lesson.source_format.toUpperCase()}
+                            </span>
+                            {formatDuration(lesson.duration_ms) ? (
+                              <span className="inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
+                                <Clock3 className="size-3" />
+                                {formatDuration(lesson.duration_ms)}
+                              </span>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-3 pl-11 text-sm text-muted-foreground">
+                        No lessons in this section yet.
+                      </p>
+                    )}
+                  </div>
+                </Reveal>
+              ))}
+            </ul>
           )}
-        </div>
+
+          <div className="mt-5 flex flex-wrap items-center gap-4 border-t border-border pt-5">
+            <Button variant="outline" className="rounded-xl" onClick={() => setUploadOpen(true)}>
+              <UploadCloud />
+              Upload transcripts
+            </Button>
+            <Link
+              href={`/courses/${course.id}/chat`}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+            >
+              Ask questions about this course
+              <ArrowRight className="size-4" />
+            </Link>
+          </div>
+        </section>
       </div>
+
+      <UploadDialog
+        course={course}
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        onUploaded={handleUploaded}
+      />
     </div>
-  );
+  )
 }

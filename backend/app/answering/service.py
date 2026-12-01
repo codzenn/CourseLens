@@ -218,9 +218,7 @@ class RAGAnswerService:
             source_map,
         )
         if not answer_sources:
-            raise InvalidCitationError(
-                "A non-abstained answer must cite retrieved source chunks."
-            )
+            return self._abstention()
 
         sections: list[GroundedAnswerSection] = []
         section_source_ids: set[UUID] = set()
@@ -276,7 +274,7 @@ class RAGAnswerService:
                 ) from exc
 
             if source_id in seen_ids:
-                raise InvalidCitationError("Generated source IDs must be unique.")
+                continue
             if source_id not in source_map:
                 raise InvalidCitationError(
                     "Generated source ID was not present in the retrieved context."

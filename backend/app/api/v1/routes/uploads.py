@@ -3,7 +3,6 @@ from uuid import UUID
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -16,10 +15,10 @@ from sqlalchemy import select
 from app.api.dependencies import (
     DatabaseSession,
     get_current_owner,
-    get_embedding_service,
     get_settings,
 )
 from app.api.errors import APIError
+from app.api.rate_limit import enforce_rate_limit
 from app.api.schemas import (
     COMMON_API_RESPONSES,
     APIResponse,
@@ -28,7 +27,6 @@ from app.api.schemas import (
     UploadManifest,
 )
 from app.api.services.uploads import (
-    IngestionJobProcessor,
     SubtitleUpload,
     SubtitleUploadApplicationService,
     retry_ingestion_job,
@@ -37,8 +35,6 @@ from app.api.services.uploads import (
     validate_upload_totals,
 )
 from app.core.config import Settings
-from app.db.session import async_session_factory
-from app.embeddings.service import QwenEmbeddingService
 from app.models import Course, IngestionJob
 
 router = APIRouter(
@@ -51,18 +47,6 @@ def get_upload_service() -> SubtitleUploadApplicationService:
     return SubtitleUploadApplicationService()
 
 
-def get_ingestion_processor(
-    embedding_service: Annotated[
-        QwenEmbeddingService,
-        Depends(get_embedding_service),
-    ],
-) -> IngestionJobProcessor:
-    return IngestionJobProcessor(
-        async_session_factory,
-        embedding_service,
-    )
-
-
 @router.post(
     "/courses/{course_id}/lessons/uploads",
     response_model=APIResponse[UploadBatchResponse],
@@ -70,7 +54,7 @@ def get_ingestion_processor(
     summary="Upload lesson subtitle files",
     description=(
         "Accepts UTF-8 SRT/VTT files and a JSON manifest with one section, title, "
-        "and position per file. Ingestion runs after the accepted response."
+        "and position per file. A durable worker processes accepted jobs."
     ),
     responses={
         202: {
@@ -103,7 +87,6 @@ def get_ingestion_processor(
 )
 async def upload_lesson_subtitles(
     course_id: UUID,
-    background_tasks: BackgroundTasks,
     session: DatabaseSession,
     owner_id: Annotated[UUID, Depends(get_current_owner)],
     files: Annotated[list[UploadFile], File(description="SRT/VTT transcript files")],
@@ -119,8 +102,13 @@ async def upload_lesson_subtitles(
         SubtitleUploadApplicationService,
         Depends(get_upload_service),
     ],
-    processor: Annotated[IngestionJobProcessor, Depends(get_ingestion_processor)],
 ) -> APIResponse[UploadBatchResponse]:
+    await enforce_rate_limit(
+        session,
+        owner_id,
+        "uploads",
+        configured.api_upload_rate_limit_per_minute,
+    )
     try:
         manifest = UploadManifest.model_validate_json(manifest_json)
     except ValidationError as exc:
@@ -157,14 +145,12 @@ async def upload_lesson_subtitles(
         finally:
             await file.close()
 
-    jobs, queued_ids, reused = await upload_service.create_jobs(
+    jobs, _, reused = await upload_service.create_jobs(
         session,
         owner_id,
         course_id,
         uploads,
     )
-    for job_id in queued_ids:
-        background_tasks.add_task(processor.process, job_id)
 
     return APIResponse(
         data=UploadBatchResponse(
@@ -209,10 +195,8 @@ async def get_ingestion_job(
 async def retry_job(
     course_id: UUID,
     job_id: UUID,
-    background_tasks: BackgroundTasks,
     session: DatabaseSession,
     owner_id: Annotated[UUID, Depends(get_current_owner)],
-    processor: Annotated[IngestionJobProcessor, Depends(get_ingestion_processor)],
 ) -> APIResponse[IngestionJobResponse]:
     job = await retry_ingestion_job(
         session,
@@ -220,5 +204,4 @@ async def retry_job(
         course_id,
         job_id,
     )
-    background_tasks.add_task(processor.process, job.id)
     return APIResponse(data=IngestionJobResponse.model_validate(job))

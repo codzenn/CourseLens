@@ -1,193 +1,257 @@
-"use client";
+"use client"
 
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import {
   ArrowUpRight,
   BookOpen,
-  Clock3,
-  FileAudio2,
-  GraduationCap,
+  BookOpenCheck,
+  FolderOpen,
+  Layers,
+  Library,
+  Plus,
   Search,
-  Sparkles,
-} from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
-import { courseApi } from "@/lib/api";
-import type { Course } from "@/lib/types";
-import { CreateCourseDialog } from "@/components/create-course-dialog";
+  Video,
+} from "lucide-react"
 
-async function fetchCourses(): Promise<Course[]> {
-  const items = await courseApi.listCourses();
-  return Promise.all(items.map((item) => courseApi.getCourse(item.id)));
+import { courseApi, ApiError } from "@/lib/api"
+import type { CourseListItem } from "@/lib/types"
+import { CreateCourseDialog } from "@/components/create-course-dialog"
+import { Reveal } from "@/components/motion"
+import { EmptyState, ErrorState } from "@/components/states"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
+
+type CourseSummary = CourseListItem & {
+  sectionCount: number | null
+  lessonCount: number | null
 }
 
-function CourseSkeleton() {
+/** Turn the course list into summaries with section/lesson counts from details. */
+async function loadSummaries(): Promise<CourseSummary[]> {
+  const courses = await courseApi.listCourses()
+  const details = await Promise.allSettled(courses.map((course) => courseApi.getCourse(course.id)))
+  return courses.map((course, index) => {
+    const detail = details[index]
+    if (detail.status !== "fulfilled") {
+      return { ...course, sectionCount: null, lessonCount: null }
+    }
+    const sections = detail.value.sections ?? []
+    return {
+      ...course,
+      sectionCount: sections.length,
+      lessonCount: sections.reduce((total, section) => total + (section.lessons?.length ?? 0), 0),
+    }
+  })
+}
+
+function CourseCardSkeleton() {
   return (
-    <div className="animate-pulse rounded-2xl border border-[#e8ebf0] bg-white p-5">
-      <div className="mb-6 size-11 rounded-xl bg-[#edf0f5]" />
-      <div className="mb-2 h-4 w-2/3 rounded bg-[#edf0f5]" />
-      <div className="h-3 w-full rounded bg-[#f1f3f6]" />
-      <div className="mt-7 h-3 w-1/3 rounded bg-[#f1f3f6]" />
+    <div className="rounded-2xl border border-border bg-card p-6">
+      <Skeleton className="h-5 w-3/5" />
+      <Skeleton className="mt-3 h-4 w-full" />
+      <Skeleton className="mt-2 h-4 w-4/5" />
+      <div className="mt-6 flex gap-2">
+        <Skeleton className="h-6 w-20 rounded-full" />
+        <Skeleton className="h-6 w-20 rounded-full" />
+      </div>
     </div>
-  );
+  )
 }
 
 export function CourseLibrary() {
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+  const [courses, setCourses] = useState<CourseSummary[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
+  const [createOpen, setCreateOpen] = useState(false)
 
-  const loadCourses = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async () => {
     try {
-      setCourses(await fetchCourses());
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Could not load your courses.";
-      setError(message);
-      toast.error(message);
+      const summaries = await loadSummaries()
+      setCourses(summaries)
+      setError(null)
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "Could not load your courses.")
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  }, []);
+  }, [])
 
   useEffect(() => {
-    let cancelled = false;
-    fetchCourses()
-      .then((result) => {
-        if (!cancelled) setCourses(result);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        const message = cause instanceof Error ? cause.message : "Could not load your courses.";
-        setError(message);
-        toast.error(message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, []);
+    const run = async () => {
+      await load()
+    }
+    void run()
+  }, [load])
 
-  const filteredCourses = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return courses;
-    return courses.filter((course) =>
-      `${course.title} ${course.description ?? ""}`.toLowerCase().includes(query),
-    );
-  }, [courses, search]);
+  const retry = () => {
+    setLoading(true)
+    void load()
+  }
 
-  const lessonCount = courses.reduce(
-    (total, course) => total + course.sections.reduce((sum, section) => sum + section.lessons.length, 0),
-    0,
-  );
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return courses
+    return courses.filter((course) => {
+      const haystack = `${course.title} ${course.description ?? ""}`.toLowerCase()
+      return haystack.includes(needle)
+    })
+  }, [courses, query])
 
   return (
-    <div className="mx-auto max-w-310 px-5 pb-16 pt-8 sm:px-8 sm:pt-11 xl:px-12">
-      <div className="mb-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+    <div className="workspace-page">
+      <header className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-end">
         <div>
-          <div className="mb-3 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#7d8a9b]">
-            <span className="size-1.5 rounded-full bg-[#6684f4]" />
-            Your learning workspace
+          <div className="eyebrow flex items-center gap-2">
+            <span className="size-1.5 rounded-full bg-primary" />
+            Your study space
           </div>
-          <h1 className="text-[32px] font-bold tracking-[-0.055em] text-[#202b3a] sm:text-[38px]">
+          <h1 className="mt-3 font-display text-4xl font-semibold tracking-[-0.06em] sm:text-5xl">
             Course library
           </h1>
-          <p className="mt-2 max-w-xl text-[14px] leading-6 text-[#7c8797]">
-            Keep your lessons organized and ask questions with answers grounded in your course material.
+          <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">
+            A home for the ideas you’re learning. Open a course to add transcripts or ask a
+            question grounded in your lessons.
           </p>
         </div>
-        <CreateCourseDialog />
-      </div>
 
-      <section aria-label="Course library overview" className="mb-8 grid gap-3 sm:grid-cols-3">
-        <div className="flex items-center gap-4 rounded-2xl border border-[#e8ebf0] bg-white px-5 py-4">
-          <span className="grid size-10 place-items-center rounded-xl bg-[#f0f3ff] text-[#536fe6]"><BookOpen size={18} /></span>
-          <div><p className="text-[11px] font-medium text-[#8a95a4]">Courses</p><p className="mt-0.5 text-xl font-bold tracking-tight text-[#253143]">{loading ? "—" : courses.length}</p></div>
+        <div className="flex flex-col gap-3 sm:flex-row xl:flex-col">
+          <div className="flex flex-1 items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3.5">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-primary">
+              <BookOpenCheck className="size-[1.15rem]" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">Start with what you’re studying</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Every course gets its own searchable space.
+              </p>
+            </div>
+          </div>
+          <Button
+            size="lg"
+            className="h-12 shrink-0 rounded-xl px-5 shadow-sm"
+            onClick={() => setCreateOpen(true)}
+          >
+            <Plus />
+            Create a course
+          </Button>
         </div>
-        <div className="flex items-center gap-4 rounded-2xl border border-[#e8ebf0] bg-white px-5 py-4">
-          <span className="grid size-10 place-items-center rounded-xl bg-[#eef8f3] text-[#41a678]"><FileAudio2 size={18} /></span>
-          <div><p className="text-[11px] font-medium text-[#8a95a4]">Lessons indexed</p><p className="mt-0.5 text-xl font-bold tracking-tight text-[#253143]">{loading ? "—" : lessonCount}</p></div>
+      </header>
+
+      <section className="mt-10">
+        <div className="mb-5 flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <BookOpen className="size-4 text-primary" />
+              <h2 className="font-heading text-base font-bold tracking-tight">Your courses</h2>
+              {!loading ? (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                  {courses.length}
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              Open a course to explore, organize, and ask.
+            </p>
+          </div>
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Find a course"
+              aria-label="Search courses"
+              className="h-10 rounded-xl border-border bg-card pl-10"
+            />
+          </div>
         </div>
-        <div className="flex items-center gap-4 rounded-2xl border border-[#e8ebf0] bg-white px-5 py-4">
-          <span className="grid size-10 place-items-center rounded-xl bg-[#fff5e8] text-[#d89b3e]"><Sparkles size={18} /></span>
-          <div><p className="text-[11px] font-medium text-[#8a95a4]">Grounded answers</p><p className="mt-0.5 text-xl font-bold tracking-tight text-[#253143]">Ready to explore</p></div>
-        </div>
+
+        {loading ? (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <CourseCardSkeleton key={index} />
+            ))}
+          </div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={retry} />
+        ) : courses.length === 0 ? (
+          <EmptyState
+            icon={<Library className="size-6" />}
+            title="No courses yet"
+            description="Create your first course to start turning lecture transcripts into cited answers."
+            action={
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus />
+                Create a course
+              </Button>
+            }
+          />
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            icon={<Search className="size-6" />}
+            title="No matches"
+            description={`Nothing in your library matches “${query.trim()}”. Try a different search.`}
+            action={
+              <Button variant="outline" onClick={() => setQuery("")}>
+                Clear search
+              </Button>
+            }
+          />
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {filtered.map((course, index) => (
+              <Reveal as="li" key={course.id} delay={Math.min(index, 5) * 55}>
+                <Link
+                  href={`/courses/${course.id}`}
+                  className="course-card group focus-visible:outline-none"
+                >
+                  <div
+                    className="course-cover"
+                    data-tone={["sage", "blue", "sand", "rose"][index % 4]}
+                    aria-hidden="true"
+                  >
+                    <span className="course-cover-label">Course space</span>
+                    <span className="absolute right-4 bottom-3 z-1 grid size-11 place-items-center rounded-2xl border border-white/55 bg-white/30 text-[#385b4d] backdrop-blur-sm">
+                      <FolderOpen className="size-5" />
+                    </span>
+                  </div>
+                  <div className="flex flex-1 flex-col px-2 pt-4 pb-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="font-heading text-[1.05rem] font-bold leading-snug tracking-tight">
+                        {course.title}
+                      </h3>
+                      <ArrowUpRight className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-primary" />
+                    </div>
+                    <p className="mt-2 line-clamp-2 min-h-10 text-sm leading-5 text-muted-foreground">
+                      {course.description ?? "A new space for your course materials."}
+                    </p>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <Badge variant="secondary" className="rounded-lg px-2.5 py-1 text-[0.68rem]">
+                        <Layers />
+                        {course.sectionCount === null
+                          ? "Sections"
+                          : `${course.sectionCount} section${course.sectionCount === 1 ? "" : "s"}`}
+                      </Badge>
+                      <Badge variant="secondary" className="rounded-lg px-2.5 py-1 text-[0.68rem]">
+                        <Video />
+                        {course.lessonCount === null
+                          ? "Lessons"
+                          : `${course.lessonCount} lesson${course.lessonCount === 1 ? "" : "s"}`}
+                      </Badge>
+                    </div>
+                  </div>
+                </Link>
+              </Reveal>
+            ))}
+          </ul>
+        )}
       </section>
 
-      <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
-          <h2 className="text-[17px] font-bold tracking-[-0.03em] text-[#273345]">Your courses</h2>
-          <p className="mt-1 text-[12px] text-[#8a95a4]">Open a course to upload lessons or start a conversation.</p>
-        </div>
-        <label className="relative block w-full sm:max-w-67.5">
-          <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a1aab7]" />
-          <input
-            aria-label="Search courses"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search courses"
-            className="h-10 w-full rounded-xl border border-[#e6e9ef] bg-white pl-10 pr-3 text-[12px] text-[#344054] placeholder:text-[#a0a9b6] focus:border-[#9aaafa] focus:outline-none"
-          />
-        </label>
-      </div>
-
-      {error && (
-        <div role="alert" className="mb-5 flex flex-col items-start justify-between gap-3 rounded-2xl border border-[#f1d8d4] bg-[#fff9f8] p-4 sm:flex-row sm:items-center">
-          <p className="text-sm text-[#9d4c42]">{error}</p>
-          <button onClick={() => void loadCourses()} className="text-xs font-bold text-[#a24e43] underline underline-offset-4">Try again</button>
-        </div>
-      )}
-
-      {loading ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 3 }, (_, index) => <CourseSkeleton key={index} />)}
-        </div>
-      ) : filteredCourses.length ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filteredCourses.map((course, index) => {
-            const lessons = course.sections.reduce((sum, section) => sum + section.lessons.length, 0);
-            return (
-              <Link
-                key={course.id}
-                href={`/courses/${course.id}`}
-                className="group relative overflow-hidden rounded-2xl border border-[#e8ebf0] bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-[#d7dffb] hover:shadow-[0_12px_30px_rgba(39,53,79,0.07)] focus-visible:outline"
-              >
-                <div className={`mb-5 grid size-11.5 place-items-center rounded-[15px] ${
-                  index % 3 === 0 ? "bg-[#edf1ff] text-[#536fe6]" : index % 3 === 1 ? "bg-[#fff4e7] text-[#c8872a]" : "bg-[#eaf7f1] text-[#37a172]"
-                }`}>
-                  <GraduationCap size={22} />
-                </div>
-                <h3 className="max-w-[85%] truncate text-[15px] font-bold tracking-tight text-[#263244]">{course.title}</h3>
-                <p className="mt-2 line-clamp-2 min-h-10 text-[12px] leading-5 text-[#8893a2]">
-                  {course.description || "A focused space for your course lessons and questions."}
-                </p>
-                <div className="mt-5 flex items-center gap-4 border-t border-[#f0f1f4] pt-4 text-[11px] font-medium text-[#8792a1]">
-                  <span className="inline-flex items-center gap-1.5"><BookOpen size={13} />{course.sections.length} sections</span>
-                  <span className="inline-flex items-center gap-1.5"><Clock3 size={13} />{lessons} lessons</span>
-                  <ArrowUpRight size={15} className="ml-auto text-[#aab2bf] transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-[#4667e8]" />
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="rounded-3xl border border-dashed border-[#dfe4eb] bg-white px-6 py-14 text-center sm:py-16">
-          <div className="mx-auto mb-4 grid size-14 place-items-center rounded-[18px] bg-[#f1f4ff] text-[#536fe6]">
-            {search ? <Search size={23} /> : <BookOpen size={24} />}
-          </div>
-          <h3 className="text-[16px] font-bold tracking-[-0.03em] text-[#273345]">
-            {search ? "No courses match that search" : "Your course library is ready"}
-          </h3>
-          <p className="mx-auto mt-2 max-w-sm text-[13px] leading-6 text-[#8993a2]">
-            {search
-              ? "Try a different title or description."
-              : "Create a course, add sections, and upload lesson transcripts to get started."}
-          </p>
-          {!search && <div className="mt-6"><CreateCourseDialog /></div>}
-        </div>
-      )}
+      <CreateCourseDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={() => void load()} />
     </div>
-  );
+  )
 }

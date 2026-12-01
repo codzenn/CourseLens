@@ -1,4 +1,4 @@
-import hmac
+import logging
 from collections.abc import AsyncIterator
 from functools import lru_cache
 from typing import Annotated
@@ -10,12 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.answering.provider import LLMProvider
 from app.answering.service import RAGAnswerService, create_rag_answer_service
+from app.api.oidc import get_oidc_verifier, resolve_user_id
+from app.api.rate_limit import enforce_rate_limit
 from app.core.config import Settings, settings
 from app.db.session import get_db_session
 from app.embeddings.service import QwenEmbeddingService
 from app.retrieval.advanced import AdvancedRetrievalService
 from app.retrieval.factory import create_advanced_retrieval_service
 
+logger = logging.getLogger(__name__)
 bearer_scheme = HTTPBearer(auto_error=False)
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
 
@@ -30,40 +33,57 @@ async def get_current_owner(
         Depends(bearer_scheme),
     ],
     configured: Annotated[Settings, Depends(get_settings)],
+    session: DatabaseSession,
 ) -> UUID:
-    """Authenticate the configured single-owner API principal."""
+    """Authenticate a JWT and resolve its issuer/subject to a local user."""
 
     if (
-        configured.api_bearer_token is None
-        or not configured.api_bearer_token.get_secret_value().strip()
-        or configured.api_owner_id is None
+        configured.oidc_issuer is None
+        or configured.oidc_audience is None
+        or configured.oidc_jwks_url is None
     ):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
-                "code": "api_auth_not_configured",
-                "message": "API authentication is not configured.",
+                "code": "oidc_auth_not_configured",
+                "message": "OIDC authentication is not configured.",
             },
         )
-    expected = configured.api_bearer_token.get_secret_value()
-    supplied = credentials.credentials if credentials is not None else ""
-    if (
-        credentials is None
-        or credentials.scheme.casefold() != "bearer"
-        or not hmac.compare_digest(
-            supplied.encode("utf-8"),
-            expected.encode("utf-8"),
-        )
-    ):
+    if credentials is None or credentials.scheme.casefold() != "bearer":
+        logger.info("OIDC authentication rejected because bearer credentials are missing.")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={
                 "code": "authentication_required",
-                "message": "A valid bearer token is required.",
+                "message": "A valid bearer access token is required.",
             },
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return configured.api_owner_id
+    try:
+        verifier = get_oidc_verifier(
+            configured.oidc_issuer,
+            configured.oidc_audience,
+            configured.oidc_jwks_url,
+            tuple(configured.oidc_allowed_algorithms),
+            configured.oidc_clock_skew_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "oidc_auth_not_configured",
+                "message": "OIDC authentication is not configured correctly.",
+            },
+        ) from exc
+    subject = await verifier.verify(credentials.credentials)
+    user = await resolve_user_id(session, configured.oidc_issuer, subject)
+    await enforce_rate_limit(
+        session,
+        user.id,
+        "api",
+        configured.api_rate_limit_per_minute,
+    )
+    return user.id
 
 
 @lru_cache

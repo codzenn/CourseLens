@@ -1,20 +1,58 @@
 import logging
 from collections.abc import Mapping
-from typing import Any
+from contextlib import asynccontextmanager
+from time import perf_counter
+from typing import Annotated, Any
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    CollectorRegistry,
+    Counter,
+    Histogram,
+    generate_latest,
+)
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
 
 from app.answering.errors import AnswerGenerationError, LLMConfigurationError
+from app.api.dependencies import DatabaseSession, get_settings
 from app.api.errors import APIError
 from app.api.v1.router import router as api_v1_router
+from app.core.config import Settings
+from app.db.session import engine
 from app.embeddings.errors import EmbeddingServiceError
 from app.retrieval.query import QueryTransformationError
 
 logger = logging.getLogger(__name__)
+
+
+METRICS_REGISTRY = CollectorRegistry(auto_describe=True)
+HTTP_REQUESTS = Counter(
+    "courselens_http_requests_total",
+    "HTTP requests served by CourseLens.",
+    ("method", "route", "status"),
+    registry=METRICS_REGISTRY,
+)
+HTTP_REQUEST_DURATION = Histogram(
+    "courselens_http_request_duration_seconds",
+    "HTTP request duration in seconds.",
+    ("method", "route"),
+    registry=METRICS_REGISTRY,
+)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
 
 app = FastAPI(
     title="CourseLens API",
@@ -23,8 +61,20 @@ app = FastAPI(
     openapi_url="/api/v1/openapi.json",
     docs_url="/api/v1/docs",
     redoc_url="/api/v1/redoc",
+    lifespan=lifespan,
 )
 app.include_router(api_v1_router, prefix="/api/v1")
+
+
+@app.middleware("http")
+async def observe_http_request(request: Request, call_next):
+    started_at = perf_counter()
+    response = await call_next(request)
+    route = getattr(request.scope.get("route"), "path", "unmatched")
+    duration = perf_counter() - started_at
+    HTTP_REQUESTS.labels(request.method, route, str(response.status_code)).inc()
+    HTTP_REQUEST_DURATION.labels(request.method, route).observe(duration)
+    return response
 
 
 def _error_response(
@@ -54,6 +104,7 @@ async def handle_api_error(_: Request, exc: APIError) -> JSONResponse:
         exc.code,
         exc.message,
         exc.details,
+        exc.headers,
     )
 
 
@@ -159,9 +210,51 @@ async def handle_unexpected_error(_: Request, exc: Exception) -> JSONResponse:
 
 
 @app.get("/health", tags=["Health"])
-async def health_check():
+@app.get("/health/live", tags=["Health"], include_in_schema=False)
+async def health_check() -> dict[str, str]:
     return {
         "status": "healthy",
         "service": "courselens-api",
         "version": "0.1.0",
     }
+
+
+@app.get("/health/ready", tags=["Health"], response_model=None)
+async def readiness_check(
+    session: DatabaseSession,
+    configured: Annotated[Settings, Depends(get_settings)],
+) -> Response | dict[str, str]:
+    if not all(
+        (
+            configured.oidc_issuer,
+            configured.oidc_audience,
+            configured.oidc_jwks_url,
+        )
+    ):
+        return JSONResponse(
+            content={
+                "status": "not_ready",
+                "reason": "authentication_not_configured",
+            },
+            status_code=503,
+        )
+    try:
+        await session.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        logger.warning("Readiness database check failed: %s", type(exc).__name__)
+        return JSONResponse(
+            content={"status": "not_ready", "reason": "database_unavailable"},
+            status_code=503,
+        )
+    return {
+        "status": "ready",
+        "service": "courselens-api",
+    }
+
+
+@app.get("/internal/metrics", include_in_schema=False)
+async def metrics() -> Response:
+    return Response(
+        generate_latest(METRICS_REGISTRY),
+        media_type=CONTENT_TYPE_LATEST,
+    )

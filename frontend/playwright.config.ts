@@ -5,7 +5,7 @@ export default defineConfig({
   fullyParallel: true,
   reporter: "list",
   use: {
-    baseURL: "http://127.0.0.1:3000",
+    baseURL: "http://127.0.0.1:3101",
     trace: "retain-on-failure",
   },
   projects: [
@@ -15,12 +15,18 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "npm run dev -- --hostname 127.0.0.1 --port 3000",
-    url: "http://127.0.0.1:3000",
+    command: "npm run dev -- --hostname 127.0.0.1 --port 3101",
+    url: "http://127.0.0.1:3101",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
-      API_BEARER_TOKEN: "playwright-test-token",
+      AUTH_URL: "http://127.0.0.1:3101",
+      AUTH_SECRET: "playwright-only-secret-that-is-never-deployed",
+      OIDC_ISSUER: "https://identity.example.test/",
+      OIDC_CLIENT_ID: "playwright-client",
+      OIDC_CLIENT_SECRET: "playwright-client-secret",
+      OIDC_AUDIENCE: "courselens-api",
+      COURSELENS_E2E_TEST_MODE: "true",
       COURSELENS_API_URL: "http://127.0.0.1:8000",
     },
   },

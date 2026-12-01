@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.errors import APIError
@@ -214,7 +214,9 @@ class SubtitleUploadApplicationService:
                     attempts=0,
                     max_attempts=3,
                 )
-                session.add_all([lesson, job])
+                session.add(lesson)
+                await session.flush()
+                session.add(job)
                 jobs.append(job)
                 seen_hashes[upload.content_sha256] = job
 
@@ -242,7 +244,7 @@ class IngestionJobProcessor:
             try:
                 await self._ingest(job_id, claimed)
                 return
-            except Exception as exc:
+            except Exception:
                 retry = claimed.attempt < claimed.max_attempts
                 logger.exception(
                     "Transcript ingestion attempt failed for job %s",
@@ -250,7 +252,7 @@ class IngestionJobProcessor:
                 )
                 failure_values: dict[str, object] = {
                     "status": "queued" if retry else "failed",
-                    "error_message": str(exc)[:1_000],
+                    "error_message": "Transcript processing failed. Retry or contact support.",
                 }
                 if retry:
                     failure_values["progress_percent"] = 0
@@ -387,6 +389,33 @@ async def retry_ingestion_job(
         job.error_message = None
         await session.flush()
     return job
+
+
+async def requeue_stale_ingestion_jobs(session: AsyncSession) -> int:
+    """Recover jobs abandoned by a process crash after a stale progress window."""
+
+    cutoff = datetime.now(UTC) - STALE_PROCESSING_RETRY_AFTER
+    async with session.begin():
+        result = await session.execute(
+            update(IngestionJob)
+            .where(
+                IngestionJob.status == "processing",
+                IngestionJob.updated_at < cutoff,
+            )
+            .values(
+                status=case(
+                    (IngestionJob.attempts < IngestionJob.max_attempts, "queued"),
+                    else_="failed",
+                ),
+                progress_percent=case(
+                    (IngestionJob.attempts < IngestionJob.max_attempts, 0),
+                    else_=IngestionJob.progress_percent,
+                ),
+                error_message="Ingestion worker stopped before the job completed.",
+            )
+            .returning(IngestionJob.id)
+        )
+        return len(result.scalars().all())
 
 
 def validate_upload_totals(

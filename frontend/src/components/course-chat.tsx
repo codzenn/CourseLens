@@ -1,442 +1,470 @@
-"use client";
+"use client"
 
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import Link from "next/link"
+import { useRouter, useSearchParams } from "next/navigation"
 import {
-  ArrowLeft,
-  BookOpen,
-  Check,
-  ChevronDown,
-  CircleAlert,
-  Clock3,
-  LoaderCircle,
-  MessageCircle,
-  Plus,
+  AlertCircle,
+  Bot,
+  History,
+  Loader2,
+  MessageSquarePlus,
   Send,
   Sparkles,
-} from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
-import { courseApi, streamChat } from "@/lib/api";
-import type { ChatMessage, Course, GroundedAnswer } from "@/lib/types";
-import { SourceList } from "@/components/source-citation";
+  UserRound,
+} from "lucide-react"
+import { toast } from "sonner"
 
-type ConversationSummary = {
-  id: string;
-  updatedAt: string;
-};
+import { ApiError, courseApi, streamChat } from "@/lib/api"
+import type { ChatMessage, Course, GroundedAnswer, Lesson } from "@/lib/types"
+import { CitationList } from "@/components/source-citations"
+import { EmptyState, ErrorState } from "@/components/states"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  listConversations,
+  rememberConversation,
+  type ConversationSummary,
+} from "@/lib/conversation-store"
 
-function isConversationSummary(value: unknown): value is ConversationSummary {
-  if (typeof value !== "object" || value === null) return false;
-  return "id" in value && typeof value.id === "string" &&
-    "updatedAt" in value && typeof value.updatedAt === "string";
+type UiMessage = {
+  id: string
+  role: "user" | "assistant"
+  content: string
+  answer: GroundedAnswer | null
+  pending?: boolean
+  error?: string | null
 }
 
-type DisplayMessage = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  answer: GroundedAnswer | null;
-};
+const ALL_LESSONS = "__all__"
 
-const STARTERS = [
-  "What are the main ideas in this course?",
-  "Explain a concept from one of the lessons",
-  "What should I review before moving on?",
-];
-
-function mapMessages(messages: ChatMessage[]): DisplayMessage[] {
-  return messages.map((message) => ({
-    id: message.id,
-    role: message.role,
-    content: message.content,
-    answer: message.answer,
-  }));
-}
-
-function historyKey(courseId: string) {
-  return `courselens:conversations:${courseId}`;
-}
-
-function activeKey(courseId: string) {
-  return `courselens:active-conversation:${courseId}`;
+function followUps(answer: GroundedAnswer | null, course: Course): string[] {
+  const suggestions = ["Summarize that in simpler terms."]
+  const lesson = answer?.sources[0]?.lesson_title
+  if (lesson) suggestions.push(`What else does “${lesson}” cover?`)
+  else if (course.sections[0]?.lessons[0]) {
+    suggestions.push(`What does “${course.sections[0].lessons[0].title}” cover?`)
+  }
+  suggestions.push("Which timestamps should I review first?")
+  return suggestions.slice(0, 3)
 }
 
 export function CourseChat({ courseId }: { courseId: string }) {
-  const [course, setCourse] = useState<Course | null>(null);
-  const [messages, setMessages] = useState<DisplayMessage[]>([]);
-  const [history, setHistory] = useState<ConversationSummary[]>([]);
-  const [conversationId, setConversationId] = useState<string | null>(null);
-  const [lessonId, setLessonId] = useState("");
-  const [query, setQuery] = useState("");
-  const [loadingCourse, setLoadingCourse] = useState(true);
-  const [loadingMessages, setLoadingMessages] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [status, setStatus] = useState("Finding relevant lessons…");
-  const [error, setError] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const initialConversation = searchParams.get("c")
 
-  const loadCourse = useCallback(async () => {
-    setLoadingCourse(true);
-    setLoadError(null);
-    try {
-      setCourse(await courseApi.getCourse(courseId));
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Could not load this course.";
-      setLoadError(message);
-      toast.error(message);
-    } finally {
-      setLoadingCourse(false);
-    }
-  }, [courseId]);
+  const [course, setCourse] = useState<Course | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [messages, setMessages] = useState<UiMessage[]>([])
+  const [conversationId, setConversationId] = useState<string | null>(initialConversation)
+  const [history, setHistory] = useState<ConversationSummary[]>(() =>
+    listConversations(courseId),
+  )
+  const [lessonFilter, setLessonFilter] = useState<string>(ALL_LESSONS)
+  const [query, setQuery] = useState("")
+  const [status, setStatus] = useState<string | null>(null)
+  const [lastQuery, setLastQuery] = useState<string | null>(null)
+  const [loadingHistory, setLoadingHistory] = useState(Boolean(initialConversation))
 
-  const openConversation = useCallback(async (id: string | null) => {
-    setConversationId(id);
-    setError(null);
-    setMessages([]);
-    if (!id) {
-      return;
-    }
-    setLoadingMessages(true);
-    try {
-      const conversation = await courseApi.getConversation(id);
-      if (conversation.course_id !== courseId) {
-        throw new Error("That conversation belongs to a different course.");
-      }
-      const stored = await courseApi.getMessages(id);
-      setMessages(mapMessages(stored));
+  const endRef = useRef<HTMLDivElement | null>(null)
+
+  const lessons = useMemo<Lesson[]>(
+    () => (course?.sections ?? []).flatMap((section) => section.lessons),
+    [course],
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    const run = async () => {
       try {
-        window.localStorage.setItem(activeKey(courseId), id);
-      } catch {
-        toast.error("Conversation is loaded, but this browser could not save its selection.");
-      }
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Could not load this conversation.";
-      setError(message);
-      toast.error(message);
-    } finally {
-      setLoadingMessages(false);
-    }
-  }, [courseId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    courseApi.getCourse(courseId)
-      .then((result) => {
-        if (!cancelled) setCourse(result);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        const message = cause instanceof Error ? cause.message : "Could not load this course.";
-        setLoadError(message);
-        toast.error(message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingCourse(false);
-      });
-    return () => { cancelled = true; };
-  }, [courseId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    try {
-      const storedHistory = window.localStorage.getItem(historyKey(courseId));
-      if (storedHistory) {
-        const parsed: unknown = JSON.parse(storedHistory);
-        if (Array.isArray(parsed)) {
-          const restored = parsed.filter(isConversationSummary);
-          void Promise.resolve().then(() => {
-            if (!cancelled) setHistory(restored);
-          });
+        const loaded = await courseApi.getCourse(courseId)
+        if (!cancelled) setCourse(loaded)
+      } catch (caught) {
+        if (!cancelled) {
+          setLoadError(caught instanceof ApiError ? caught.message : "Could not load this course.")
         }
+      } finally {
+        if (!cancelled) setLoading(false)
       }
-      const active = window.localStorage.getItem(activeKey(courseId));
-      if (active) {
-        void Promise.resolve().then(() => {
-          if (!cancelled) void openConversation(active);
-        });
-      }
-    } catch {
-      toast.error("Saved conversation history could not be read from this browser.");
     }
-    return () => { cancelled = true; };
-  }, [courseId, openConversation]);
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [courseId])
+
+  // Restore a remembered conversation when the page is opened with ?c=…
+  useEffect(() => {
+    if (!initialConversation) return
+    let cancelled = false
+    const run = async () => {
+      try {
+        const stored = await courseApi.getMessages(initialConversation)
+        if (cancelled) return
+        setMessages(
+          stored.map((message: ChatMessage) => ({
+            id: message.id,
+            role: message.role,
+            content: message.role === "assistant" ? (message.answer?.answer ?? message.content) : message.content,
+            answer: message.answer,
+          })),
+        )
+      } catch {
+        if (!cancelled) toast.error("Could not load that conversation.")
+      } finally {
+        if (!cancelled) setLoadingHistory(false)
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [initialConversation])
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, sending]);
+    endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" })
+  }, [messages, status])
 
-  function rememberConversation(id: string) {
-    const next = [
-      { id, updatedAt: new Date().toISOString() },
-      ...history.filter((item) => item.id !== id),
-    ].slice(0, 12);
-    setHistory(next);
-    try {
-      window.localStorage.setItem(historyKey(courseId), JSON.stringify(next));
-      window.localStorage.setItem(activeKey(courseId), id);
-    } catch {
-      toast.error("Your answer is ready, but this browser could not save the conversation shortcut.");
-    }
-    setConversationId(id);
+  const send = useCallback(
+    async (rawQuery: string) => {
+      const text = rawQuery.trim()
+      if (!text || status) return
+      const userMessage: UiMessage = {
+        id: `user-${Date.now()}`,
+        role: "user",
+        content: text,
+        answer: null,
+      }
+      const placeholderId = `assistant-${Date.now()}`
+      const placeholder: UiMessage = {
+        id: placeholderId,
+        role: "assistant",
+        content: "",
+        answer: null,
+        pending: true,
+      }
+      setMessages((current) => [...current, userMessage, placeholder])
+      setQuery("")
+      setLastQuery(text)
+      setStatus("Thinking…")
+
+      try {
+        const response = await streamChat(
+          courseId,
+          {
+            query: text,
+            lesson_id: lessonFilter === ALL_LESSONS ? null : lessonFilter,
+            conversation_id: conversationId,
+          },
+          setStatus,
+        )
+        setConversationId(response.conversation_id)
+        setHistory(rememberConversation(courseId, { id: response.conversation_id, title: text }))
+        setMessages((current) =>
+          current.map((message) =>
+            message.id === placeholderId
+              ? {
+                  ...message,
+                  pending: false,
+                  content: response.answer.answer,
+                  answer: response.answer,
+                }
+              : message,
+          ),
+        )
+        router.replace(`/courses/${courseId}/chat?c=${response.conversation_id}`, { scroll: false })
+      } catch (caught) {
+        const message =
+          caught instanceof ApiError ? caught.message : "The answer could not be generated."
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === placeholderId
+              ? { ...item, pending: false, error: message }
+              : item,
+          ),
+        )
+      } finally {
+        setStatus(null)
+      }
+    },
+    [courseId, conversationId, lessonFilter, router, status],
+  )
+
+  const startNewConversation = () => {
+    setMessages([])
+    setConversationId(null)
+    setStatus(null)
+    setLastQuery(null)
+    router.replace(`/courses/${courseId}/chat`, { scroll: false })
   }
 
-  function startNewConversation() {
-    setConversationId(null);
-    setMessages([]);
-    setError(null);
-    try {
-      window.localStorage.removeItem(activeKey(courseId));
-    } catch {
-      toast.error("A new conversation was started, but the previous selection could not be cleared.");
-    }
-    textareaRef.current?.focus();
+  const openConversation = (id: string) => {
+    setConversationId(id)
+    router.replace(`/courses/${courseId}/chat?c=${id}`, { scroll: false })
   }
 
-  async function submitQuestion(text = query, appendUser = true) {
-    const cleanQuery = text.trim();
-    if (!cleanQuery || sending) return;
-    setQuery("");
-    setError(null);
-    if (appendUser) {
-      setMessages((current) => [
-        ...current,
-        { id: `pending-user-${Date.now()}`, role: "user", content: cleanQuery, answer: null },
-      ]);
-    }
-    setSending(true);
-    setStatus("Finding relevant lessons…");
-    try {
-      const finalResponse = await streamChat(
-        courseId,
-        {
-          query: cleanQuery,
-          lesson_id: lessonId || null,
-          conversation_id: conversationId,
-        },
-        (nextStatus) => {
-          setStatus(nextStatus === "generating" ? "Checking course evidence…" : "Preparing your answer…");
-        },
-      );
-      rememberConversation(finalResponse.conversation_id);
-      setMessages((current) => [
-        ...current,
-        {
-          id: `assistant-${Date.now()}`,
-          role: "assistant",
-          content: finalResponse.answer.answer,
-          answer: finalResponse.answer,
-        },
-      ]);
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Your question could not be answered right now.";
-      setError(message);
-      toast.error(message);
-    } finally {
-      setSending(false);
-    }
+  if (loading) {
+    return (
+      <div className="workspace-page chat-page">
+        <Skeleton className="h-4 w-24" />
+        <Skeleton className="mt-4 h-9 w-1/3" />
+        <Skeleton className="mt-8 h-24 rounded-2xl" />
+        <Skeleton className="mt-4 h-40 rounded-2xl" />
+      </div>
+    )
   }
 
-  const lessons = course?.sections.flatMap((section) =>
-    section.lessons.map((lesson) => ({ ...lesson, sectionTitle: section.title })),
-  ) ?? [];
-
-  if (loadingCourse) {
-    return <div className="mx-auto max-w-310 animate-pulse px-5 py-10 sm:px-8"><div className="mb-5 h-4 w-32 rounded bg-[#e8ebf0]" /><div className="h-[68vh] rounded-2xl bg-white" /></div>;
-  }
   if (loadError || !course) {
-    return <div className="mx-auto max-w-xl px-5 py-20 text-center"><CircleAlert size={28} className="mx-auto text-[#c66a5e]" /><h1 className="mt-4 text-xl font-bold text-[#263244]">Course unavailable</h1><p role="alert" className="mt-2 text-sm text-[#8490a0]">{loadError ?? "This course could not be found."}</p><div className="mt-5 flex justify-center gap-3"><button onClick={() => void loadCourse()} className="rounded-xl bg-[#4667e8] px-4 py-2.5 text-xs font-bold text-white">Try again</button><Link href="/" className="inline-flex rounded-xl border border-[#e5e9f0] px-4 py-2.5 text-xs font-bold text-[#657286]">Back to library</Link></div></div>;
+    return (
+      <div className="workspace-page chat-page">
+        <ErrorState message={loadError ?? "Course not found."} onRetry={() => router.refresh()} />
+      </div>
+    )
   }
+
+  const conversationMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" aria-label="Conversation history">
+          <History />
+          <span className="hidden sm:inline">History</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-80 w-64 overflow-y-auto">
+        <DropdownMenuLabel>Conversations</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {history.length ? (
+          history.map((item) => (
+            <DropdownMenuItem
+              key={item.id}
+              onSelect={() => openConversation(item.id)}
+              className="flex flex-col items-start gap-0.5"
+            >
+              <span className="line-clamp-1 text-sm">{item.title}</span>
+              <span className="text-xs text-muted-foreground">
+                {new Date(item.updatedAt).toLocaleString()}
+              </span>
+            </DropdownMenuItem>
+          ))
+        ) : (
+          <p className="px-2 py-4 text-center text-sm text-muted-foreground">
+            No saved conversations yet.
+          </p>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-60px)] max-w-355 flex-col px-4 pb-4 pt-5 sm:px-7 lg:h-screen lg:px-9 lg:pt-7">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <Link href={`/courses/${courseId}`} className="mb-1.5 inline-flex items-center gap-1.5 text-[10px] font-semibold text-[#8994a3] hover:text-[#4667e8]">
-            <ArrowLeft size={12} /> {course.title}
-          </Link>
-          <h1 className="flex items-center gap-2 text-[20px] font-bold tracking-[-0.045em] text-[#202b3a] sm:text-[23px]">
-            <span className="grid size-8 place-items-center rounded-[11px] bg-[#edf1ff] text-[#536fe6]"><Sparkles size={16} /></span>
-            Course assistant
+    <div className="workspace-page chat-page">
+      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <Link href="/library" className="transition-colors hover:text-foreground">
+          Library
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link
+          href={`/courses/${course.id}`}
+          className="transition-colors hover:text-foreground"
+        >
+          {course.title}
+        </Link>
+        <span aria-hidden="true">/</span>
+        <span className="text-foreground">Chat</span>
+      </nav>
+
+      <header className="workspace-panel mt-5 flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <p className="eyebrow">Course assistant</p>
+          <h1 className="mt-2 font-display text-2xl font-semibold tracking-tighter sm:text-3xl">
+            {course.title}
           </h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            Ask across your transcripts. Every answer stays connected to its source.
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <label className="relative">
-            <select
-              aria-label="Conversation history"
-              value={conversationId ?? ""}
-              onChange={(event) => void openConversation(event.target.value || null)}
-              disabled={sending || loadingMessages}
-              className="h-9 max-w-47.5 appearance-none rounded-lg border border-[#e6e9ef] bg-white pl-3 pr-7 text-[10px] font-semibold text-[#657286] focus:border-[#9aaafa] focus:outline-none disabled:opacity-60"
-            >
-              <option value="">Current conversation</option>
-              {history.map((item) => (
-                <option key={item.id} value={item.id}>
-                  Conversation · {new Date(item.updatedAt).toLocaleDateString()}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={12} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#98a2af]" />
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="lesson-filter" className="sr-only">
+            Filter by lesson
           </label>
-          <button onClick={startNewConversation} disabled={sending || loadingMessages} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#4667e8] px-3 text-[10px] font-bold text-white transition hover:bg-[#3352cc] disabled:cursor-not-allowed disabled:opacity-60">
-            <Plus size={13} /> New chat
-          </button>
+          <select
+            id="lesson-filter"
+            value={lessonFilter}
+            onChange={(event) => setLessonFilter(event.target.value)}
+            className="h-10 max-w-60 rounded-xl border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <option value={ALL_LESSONS}>All lessons</option>
+            {lessons.map((lesson) => (
+              <option key={lesson.id} value={lesson.id}>
+                {lesson.title}
+              </option>
+            ))}
+          </select>
+          {conversationMenu}
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="New conversation"
+            onClick={startNewConversation}
+          >
+            <MessageSquarePlus />
+            <span className="hidden sm:inline">New chat</span>
+          </Button>
         </div>
-      </div>
+      </header>
 
-      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[250px_minmax(0,1fr)]">
-        <aside className="hidden min-h-0 overflow-hidden rounded-[20px] border border-[#e8ebf0] bg-white lg:flex lg:flex-col">
-          <div className="border-b border-[#eff1f4] p-4">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#98a2af]">Course content</p>
-            <p className="mt-1 truncate text-[12px] font-bold text-[#374457]">{course.title}</p>
+      <div className="mx-auto mt-7 flex w-full max-w-216 flex-col gap-6">
+        {loadingHistory ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> Loading conversation…
           </div>
-          <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-3">
-            <label className="mb-3 block">
-              <span className="mb-1.5 block text-[9px] font-bold uppercase tracking-widest text-[#a1aab5]">Answer from</span>
-              <select value={lessonId} onChange={(event) => setLessonId(event.target.value)} disabled={sending} aria-label="Filter chat by lesson" className="h-9 w-full rounded-lg border border-[#e8ebf0] bg-white px-2.5 text-[10px] text-[#5d697a] focus:border-[#9aaafa] focus:outline-none disabled:opacity-60">
-                <option value="">All lessons</option>
-                {lessons.map((lesson) => <option key={lesson.id} value={lesson.id}>{lesson.title}</option>)}
-              </select>
-            </label>
-            {course.sections.length ? course.sections.map((section) => (
-              <div key={section.id} className="mb-4">
-                <p className="mb-1.5 truncate px-2 text-[10px] font-bold text-[#6d7888]">{section.title}</p>
-                {section.lessons.length ? section.lessons.map((lesson) => (
-                  <button key={lesson.id} onClick={() => setLessonId((current) => current === lesson.id ? "" : lesson.id)} className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition ${lessonId === lesson.id ? "bg-[#f0f3ff] text-[#4c66d3]" : "text-[#909aa8] hover:bg-[#f8f9fb] hover:text-[#596779]"}`}>
-                    <BookOpen size={12} className="shrink-0" />
-                    <span className="truncate text-[10px] font-medium">{lesson.title}</span>
-                    {lessonId === lesson.id && <Check size={12} className="ml-auto shrink-0" />}
-                  </button>
-                )) : <p className="px-2 py-1 text-[9px] text-[#a6aeb8]">No lessons yet</p>}
-              </div>
-            )) : (
-              <div className="rounded-xl bg-[#f8f9fb] p-3 text-[10px] leading-5 text-[#8b96a5]">
-                Upload lesson transcripts to ask questions grounded in course content.
-                <Link href={`/courses/${courseId}`} className="mt-2 inline-flex items-center gap-1 font-bold text-[#536fe6]">Add lessons <ChevronDown size={11} className="-rotate-90" /></Link>
-              </div>
-            )}
-          </div>
-          <div className="border-t border-[#eff1f4] p-3">
-            <Link href={`/courses/${courseId}`} className="flex items-center gap-2 rounded-lg px-2 py-2 text-[10px] font-semibold text-[#8a95a4] hover:bg-[#f8f9fb] hover:text-[#4c66d3]"><Clock3 size={13} /> Manage lessons</Link>
-          </div>
-        </aside>
-
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-[20px] border border-[#e8ebf0] bg-white">
-          <div className="flex items-center justify-between border-b border-[#eff1f4] px-4 py-3 sm:px-6">
-            <div className="flex items-center gap-2.5">
-              <span className="grid size-8 place-items-center rounded-[11px] bg-[#edf1ff] text-[#536fe6]"><MessageCircle size={15} /></span>
-              <div>
-                <p className="text-[11px] font-bold text-[#3d4a5d]">{course.title}</p>
-                <p className="mt-0.5 text-[9px] text-[#99a2ae]">
-                  {lessonId ? `Filtered to ${lessons.find((lesson) => lesson.id === lessonId)?.title ?? "selected lesson"}` : "Grounded in your lesson transcripts"}
-                </p>
-              </div>
-            </div>
-            <span className="hidden items-center gap-1.5 rounded-full bg-[#eef8f3] px-2.5 py-1 text-[9px] font-bold text-[#4b9a75] sm:inline-flex">
-              <span className="size-1.5 rounded-full bg-[#52b785]" /> Sources verified
-            </span>
-          </div>
-
-          <div ref={scrollRef} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-7" aria-live="polite">
-            {loadingMessages ? (
-              <div className="flex h-full items-center justify-center gap-2 text-xs text-[#8d98a7]"><LoaderCircle size={15} className="animate-spin" /> Loading conversation…</div>
-            ) : messages.length === 0 ? (
-              <div className="mx-auto flex min-h-full max-w-162.5 flex-col justify-center">
-                <div className="mb-5 grid size-12 place-items-center rounded-2xl bg-[#edf1ff] text-[#536fe6]"><Sparkles size={22} /></div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#6479d4]">Your course, in context</p>
-                <h2 className="mt-2 text-[25px] font-bold leading-tight tracking-[-0.055em] text-[#202b3a] sm:text-[30px]">What would you like to understand?</h2>
-                <p className="mt-2 max-w-lg text-[12px] leading-6 text-[#8792a1]">Ask a question and CourseLens will look through your lesson transcripts, then show exactly where the answer came from.</p>
-                <div className="mt-6 grid gap-2 sm:grid-cols-3">
-                  {STARTERS.map((starter) => (
-                    <button key={starter} onClick={() => setQuery(starter)} className="rounded-xl border border-[#e8ebf0] bg-[#fcfcfd] p-3 text-left text-[10px] font-semibold leading-5 text-[#657286] transition hover:border-[#cbd5f7] hover:bg-[#f8f9ff] hover:text-[#4b64cf]">
-                      {starter}<span className="mt-1 block text-[9px] font-medium text-[#9ca5b1]">Click to use prompt</span>
-                    </button>
+        ) : messages.length === 0 ? (
+          <EmptyState
+            icon={<Sparkles className="size-6" />}
+            title="Ask your first question"
+            description={`Questions are answered only from the indexed transcripts in ${course.title}, with the exact passage cited.`}
+            action={
+              lessons.length ? (
+                <div className="flex flex-wrap justify-center gap-2">
+                  {lessons.slice(0, 3).map((lesson) => (
+                    <Button
+                      key={lesson.id}
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setQuery(`What are the key ideas in “${lesson.title}”?`)}
+                    >
+                      {lesson.title}
+                    </Button>
                   ))}
                 </div>
-                {!lessons.length && (
-                  <Link href={`/courses/${courseId}`} className="mt-5 inline-flex w-fit items-center gap-2 rounded-lg bg-[#f0f3ff] px-3 py-2 text-[10px] font-bold text-[#536fe6]">
-                    <BookOpen size={13} /> Upload lesson transcripts <ChevronDown size={12} className="-rotate-90" />
-                  </Link>
-                )}
-              </div>
-            ) : (
-              <div className="mx-auto max-w-190 space-y-6">
-                {messages.map((message) => (
-                  <div key={message.id} className={message.role === "user" ? "flex justify-end" : "flex items-start gap-3"}>
-                    {message.role === "assistant" && (
-                      <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[11px] bg-[#edf1ff] text-[#536fe6]"><Sparkles size={15} /></span>
+              ) : (
+                <Button asChild variant="outline">
+                  <Link href={`/courses/${course.id}`}>Add transcripts first</Link>
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <ul className="flex flex-col gap-6" aria-live="polite">
+            {messages.map((message) => (
+              <li key={message.id} className="chat-message">
+                <span
+                  className={`grid size-9 shrink-0 place-items-center rounded-full ring-1 ${
+                    message.role === "user"
+                      ? "bg-accent text-accent-foreground ring-border"
+                      : "bg-primary text-primary-foreground ring-primary/20"
+                  }`}
+                >
+                  {message.role === "user" ? (
+                    <UserRound className="size-4" />
+                  ) : (
+                    <Bot className="size-4" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="mb-1.5 text-[0.68rem] font-semibold uppercase tracking-widest text-muted-foreground">
+                    {message.role === "user" ? "You" : "CourseLens"}
+                  </p>
+                  <div className={`chat-bubble ${message.role === "assistant" ? "assistant-bubble" : "user-bubble"}`}>
+                    {message.pending ? (
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <Loader2 className="size-4 animate-spin" />
+                        {status ?? "Generating a cited answer…"}
+                      </div>
+                    ) : message.error ? (
+                      <div className="flex flex-col gap-3">
+                        <p className="flex items-center gap-2 text-sm text-destructive">
+                          <AlertCircle className="size-4" />
+                          {message.error}
+                        </p>
+                        {lastQuery ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="self-start"
+                            onClick={() => void send(lastQuery)}
+                          >
+                            Try again
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-sm leading-7 whitespace-pre-wrap">{message.content}</p>
+                        {message.answer?.abstained || !message.answer?.sources.length ? (
+                          <p className="mt-3 text-xs text-muted-foreground">
+                            No supporting source was found in the indexed transcripts for this
+                            question.
+                          </p>
+                        ) : (
+                          <CitationList sources={message.answer.sources} />
+                        )}
+                      </>
                     )}
-                    <div className={message.role === "user" ? "max-w-[84%] rounded-[18px] rounded-br-md bg-[#4667e8] px-4 py-3 text-[12px] leading-6 text-white sm:max-w-[75%]" : "min-w-0 flex-1 pt-0.5"}>
-                      {message.role === "assistant" ? (
-                        <>
-                          {message.answer?.abstained && <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#fff7e9] px-2.5 py-1 text-[9px] font-bold text-[#ad7b2c]"><CircleAlert size={11} /> Not enough course evidence</div>}
-                          {message.answer?.sections.length ? (
-                            <div className="space-y-3">
-                              {message.answer.sections.map((section, index) => (
-                                <div key={`${section.heading}-${index}`}>
-                                  {section.heading && <h3 className="mb-1 text-[12px] font-bold text-[#394658]">{section.heading}</h3>}
-                                  <p className="whitespace-pre-wrap text-[12px] leading-[1.8] text-[#566274]">{section.content}</p>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="whitespace-pre-wrap text-[12px] leading-[1.85] text-[#566274]">{message.content}</p>
-                          )}
-                          {message.answer && <SourceList sources={message.answer.sources} />}
-                        </>
-                      ) : (
-                        <p className="whitespace-pre-wrap">{message.content}</p>
-                      )}
+                  </div>
+                  {message.role === "assistant" && !message.pending && !message.error && message.answer ? (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {followUps(message.answer, course).map((suggestion) => (
+                        <Button
+                          key={suggestion}
+                          variant="ghost"
+                          size="sm"
+                          className="rounded-full border border-border"
+                          onClick={() => setQuery(suggestion)}
+                        >
+                          {suggestion}
+                        </Button>
+                      ))}
                     </div>
-                  </div>
-                ))}
-                {sending && (
-                  <div className="flex items-start gap-3">
-                    <span className="grid size-8 shrink-0 place-items-center rounded-[11px] bg-[#edf1ff] text-[#536fe6]"><Sparkles size={15} /></span>
-                    <div className="flex items-center gap-2 pt-2 text-[11px] text-[#8b96a5]"><LoaderCircle size={14} className="animate-spin text-[#6684f4]" />{status}</div>
-                  </div>
-                )}
-                {error && <div role="alert" className="ml-11 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f1d8d4] bg-[#fff9f8] px-3 py-2.5 text-[10px] text-[#a24e43]"><span>{error}</span><button onClick={() => { const lastUser = [...messages].reverse().find((message) => message.role === "user"); if (lastUser) void submitQuestion(lastUser.content, false); }} className="font-bold underline underline-offset-2">Retry</button></div>}
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-[#eff1f4] bg-white px-3 py-3 sm:px-6 sm:py-4">
-            {error && messages.length === 0 && <p role="alert" className="mb-2 text-[10px] text-[#b74a3d]">{error}</p>}
-            <form
-              onSubmit={(event) => { event.preventDefault(); void submitQuestion(); }}
-              className="mx-auto flex max-w-190 items-end gap-2 rounded-2xl border border-[#e3e7ed] bg-[#fcfcfd] p-2 transition focus-within:border-[#a8b7f5] focus-within:bg-white focus-within:shadow-[0_0_0_3px_rgba(70,103,232,0.07)]"
-            >
-              <textarea
-                ref={textareaRef}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    void submitQuestion();
-                  }
-                }}
-                aria-label="Ask a question about this course"
-                placeholder={lessons.length ? "Ask a question about your course…" : "Upload a lesson transcript to start asking questions"}
-                disabled={!lessons.length || sending || loadingMessages}
-                rows={1}
-                className="max-h-28 min-h-10 flex-1 resize-y bg-transparent px-2.5 py-2 text-[12px] leading-5 text-[#344054] placeholder:text-[#a3acb8] focus:outline-none disabled:cursor-not-allowed"
-              />
-              <button
-                type="submit"
-                aria-label="Send question"
-                disabled={!query.trim() || sending || !lessons.length}
-                className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#4667e8] text-white transition hover:bg-[#3352cc] disabled:cursor-not-allowed disabled:bg-[#dfe4f4] disabled:text-[#a0aac5]"
-              >
-                {sending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={15} />}
-              </button>
-            </form>
-            <p className="mx-auto mt-2 max-w-190 text-center text-[9px] text-[#a3acb8]">Answers are based on indexed lesson transcripts. Press Enter to send · Shift + Enter for a new line.</p>
-          </div>
-        </section>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div ref={endRef} />
       </div>
+
+      <form
+        className="chat-composer sticky bottom-4 mt-8 flex items-end gap-2 p-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void send(query)
+        }}
+      >
+        <label htmlFor="chat-input" className="sr-only">
+          Ask a question about {course.title}
+        </label>
+        <Textarea
+          id="chat-input"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault()
+              void send(query)
+            }
+          }}
+          placeholder="Ask a question about this course…"
+          rows={1}
+          disabled={Boolean(status)}
+          className="max-h-40 min-h-11 resize-none border-0 bg-transparent px-3 py-3 shadow-none focus-visible:ring-0 dark:bg-transparent"
+        />
+        <Button type="submit" size="icon" className="size-10 rounded-xl" disabled={Boolean(status) || !query.trim()}>
+          {status ? <Loader2 className="animate-spin" /> : <Send />}
+          <span className="sr-only">Send question</span>
+        </Button>
+      </form>
     </div>
-  );
+  )
 }

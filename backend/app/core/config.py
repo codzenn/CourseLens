@@ -1,6 +1,5 @@
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -35,10 +34,22 @@ class Settings(BaseSettings):
 
     # SQLAlchemy configuration
     database_echo: bool = False
+    database_pool_size: int = Field(default=5, ge=1, le=50)
+    database_max_overflow: int = Field(default=10, ge=0, le=100)
+    database_pool_timeout_seconds: float = Field(default=30.0, gt=0)
 
-    # API access is single-owner and fails closed until configured.
-    api_bearer_token: SecretStr | None = None
-    api_owner_id: UUID | None = None
+    # OIDC bearer-token validation. All values are required before protected
+    # routes are enabled; the audience must identify this API.
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
+    oidc_jwks_url: str | None = None
+    oidc_allowed_algorithms: list[str] = Field(
+        default_factory=lambda: ["RS256", "ES256"]
+    )
+    oidc_clock_skew_seconds: int = Field(default=30, ge=0, le=120)
+    api_rate_limit_per_minute: int = Field(default=600, ge=1)
+    api_chat_rate_limit_per_minute: int = Field(default=30, ge=1)
+    api_upload_rate_limit_per_minute: int = Field(default=10, ge=1)
     api_max_upload_bytes: int = Field(default=5_000_000, ge=1_024)
     api_max_upload_files: int = Field(default=10, ge=1, le=50)
     api_max_upload_batch_bytes: int = Field(default=20_000_000, ge=1_024)

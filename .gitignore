@@ -11,11 +11,21 @@ __pycache__/
 .env.*
 !.env.example
 !frontend/.env.local.example
+!frontend/.env.production.example
 
 # Node.js
 node_modules/
 .next/
 out/
+*.tsbuildinfo
+/frontend/next-env.d.ts
+
+# Test artifacts
+test-results/
+playwright-report/
+
+# Local backups
+frontend-backup-*.tar.gz
 
 # Operating system
 .DS_Store

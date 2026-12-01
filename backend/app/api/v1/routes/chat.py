@@ -9,8 +9,14 @@ from fastapi.responses import StreamingResponse
 
 from app.answering.models import GroundedAnswer
 from app.answering.service import RAGAnswerService
-from app.api.dependencies import DatabaseSession, get_current_owner, get_rag_services
+from app.api.dependencies import (
+    DatabaseSession,
+    get_current_owner,
+    get_rag_services,
+    get_settings,
+)
 from app.api.errors import APIError
+from app.api.rate_limit import enforce_rate_limit
 from app.api.schemas import (
     COMMON_API_RESPONSES,
     APIResponse,
@@ -20,6 +26,7 @@ from app.api.schemas import (
     ConversationResponse,
 )
 from app.api.services.chat import ChatApplicationService
+from app.core.config import Settings
 from app.retrieval.advanced import AdvancedRetrievalService
 
 logger = logging.getLogger(__name__)
@@ -66,7 +73,14 @@ async def chat(
         tuple[AdvancedRetrievalService, RAGAnswerService],
         Depends(get_rag_services),
     ],
+    configured: Annotated[Settings, Depends(get_settings)],
 ) -> APIResponse[ChatResponse]:
+    await enforce_rate_limit(
+        session,
+        owner_id,
+        "chat",
+        configured.api_chat_rate_limit_per_minute,
+    )
     conversation_id, answer = await _chat_service(services).ask(
         session,
         owner_id,
@@ -111,12 +125,19 @@ async def stream_chat(
         tuple[AdvancedRetrievalService, RAGAnswerService],
         Depends(get_rag_services),
     ],
+    configured: Annotated[Settings, Depends(get_settings)],
 ) -> StreamingResponse:
     async def events() -> AsyncIterator[str]:
         if await request.is_disconnected():
             return
         yield _sse_event("status", {"status": "generating"})
         try:
+            await enforce_rate_limit(
+                session,
+                owner_id,
+                "chat",
+                configured.api_chat_rate_limit_per_minute,
+            )
             conversation_id, answer = await _chat_service(services).ask(
                 session,
                 owner_id,

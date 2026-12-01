@@ -1,136 +1,153 @@
-"use client";
+"use client"
 
-import * as Dialog from "@radix-ui/react-dialog";
-import { BookOpen, LoaderCircle, Plus, X } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { toast } from "sonner";
-import { courseApi } from "@/lib/api";
+import { useState, type FormEvent } from "react"
+import { useRouter } from "next/navigation"
+import { Loader2, Plus } from "lucide-react"
+import { toast } from "sonner"
 
-export function CreateCourseDialog() {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [sectionTitle, setSectionTitle] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+import { ApiError, courseApi } from "@/lib/api"
+import type { Course } from "@/lib/types"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const cleanTitle = title.trim();
-    if (!cleanTitle) {
-      setError("Give your course a name to continue.");
-      return;
+type CreateCourseDialogProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Invoked with the created course so a parent can refresh its list. */
+  onCreated?: (course: Course) => void
+}
+
+export function CreateCourseDialog({ open, onOpenChange, onCreated }: CreateCourseDialogProps) {
+  const router = useRouter()
+  const [title, setTitle] = useState("")
+  const [description, setDescription] = useState("")
+  const [firstSection, setFirstSection] = useState("")
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const reset = () => {
+    setTitle("")
+    setDescription("")
+    setFirstSection("")
+    setError(null)
+  }
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const trimmedTitle = title.trim()
+    if (!trimmedTitle) {
+      setError("Give your course a title.")
+      return
     }
 
-    setSaving(true);
-    setError(null);
+    setSubmitting(true)
+    setError(null)
     try {
+      const sectionTitle = firstSection.trim()
       const course = await courseApi.createCourse({
-        title: cleanTitle,
-        description: description.trim() || null,
-        sections: sectionTitle.trim()
-          ? [{ title: sectionTitle.trim(), position: 0 }]
-          : [],
-      });
-      setOpen(false);
-      toast.success("Your course is ready. Add a lesson transcript to begin.");
-      router.push(`/courses/${course.id}`);
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Could not create the course.";
-      setError(message);
-      toast.error(message);
+        title: trimmedTitle,
+        description: description.trim() ? description.trim() : null,
+        sections: sectionTitle ? [{ title: sectionTitle, position: 0 }] : [],
+      })
+      toast.success("Course created", { description: trimmedTitle })
+      onCreated?.(course)
+      reset()
+      onOpenChange(false)
+      router.push(`/courses/${course.id}`)
+    } catch (caught) {
+      const message =
+        caught instanceof ApiError ? caught.message : "Could not create the course."
+      setError(message)
     } finally {
-      setSaving(false);
+      setSubmitting(false)
     }
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
-        <button className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#4667e8] px-4 text-[13px] font-bold text-white shadow-[0_6px_14px_rgba(70,103,232,0.18)] transition hover:bg-[#3352cc]">
-          <Plus size={17} />
-          Create course
-        </button>
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-[#172033]/40 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-32px)] max-w-125 -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-[#e9edf3] bg-white p-6 shadow-[0_24px_70px_rgba(26,39,62,0.22)] sm:p-8">
-          <div className="mb-6 flex items-start justify-between">
-            <div>
-              <div className="mb-4 grid size-11 place-items-center rounded-2xl bg-[#edf1ff] text-[#4667e8]">
-                <BookOpen size={21} />
-              </div>
-              <Dialog.Title className="text-xl font-bold tracking-[-0.04em] text-[#202b3a]">
-                Create a new course
-              </Dialog.Title>
-              <Dialog.Description className="mt-1.5 text-[13px] leading-5 text-[#8490a0]">
-                Give your learning space a name. You can organize lessons next.
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button aria-label="Close dialog" className="grid size-9 place-items-center rounded-xl text-[#8993a1] hover:bg-[#f4f6f9]">
-                <X size={18} />
-              </button>
-            </Dialog.Close>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) reset()
+        onOpenChange(next)
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>New course</DialogTitle>
+          <DialogDescription>
+            Create a space for a course, then add transcript lessons to it.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="course-title" className="text-xs font-medium text-muted-foreground">
+              Course title
+            </label>
+            <Input
+              id="course-title"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="Introduction to Biology"
+              maxLength={255}
+              autoFocus
+              required
+              aria-invalid={Boolean(error) || undefined}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="course-description" className="text-xs font-medium text-muted-foreground">
+              Description <span className="text-muted-foreground/60">(optional)</span>
+            </label>
+            <Textarea
+              id="course-description"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder="First-year biology lectures"
+              rows={3}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="course-section" className="text-xs font-medium text-muted-foreground">
+              First section <span className="text-muted-foreground/60">(optional)</span>
+            </label>
+            <Input
+              id="course-section"
+              value={firstSection}
+              onChange={(event) => setFirstSection(event.target.value)}
+              placeholder="Cell Structure"
+              maxLength={255}
+            />
+            <p className="text-xs text-muted-foreground">
+              You can add more sections in the course workspace.
+            </p>
           </div>
 
-          <form onSubmit={submit} className="space-y-4">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#485567]">Course name</span>
-              <input
-                autoFocus
-                required
-                maxLength={255}
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="e.g. Introduction to Biology"
-                className="h-11 w-full rounded-xl border border-[#e4e8ee] bg-white px-3.5 text-sm text-[#202b3a] placeholder:text-[#b0b8c2] focus:border-[#8398f5] focus:outline-none"
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#485567]">Description <span className="font-normal text-[#9ba4b1]">· optional</span></span>
-              <textarea
-                rows={3}
-                maxLength={2000}
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                placeholder="What are you studying in this course?"
-                className="w-full resize-none rounded-xl border border-[#e4e8ee] bg-white px-3.5 py-3 text-sm text-[#202b3a] placeholder:text-[#b0b8c2] focus:border-[#8398f5] focus:outline-none"
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#485567]">First section <span className="font-normal text-[#9ba4b1]">· optional</span></span>
-              <input
-                maxLength={255}
-                value={sectionTitle}
-                onChange={(event) => setSectionTitle(event.target.value)}
-                placeholder="e.g. Foundations"
-                className="h-11 w-full rounded-xl border border-[#e4e8ee] bg-white px-3.5 text-sm text-[#202b3a] placeholder:text-[#b0b8c2] focus:border-[#8398f5] focus:outline-none"
-              />
-            </label>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
 
-            {error && <p role="alert" className="rounded-xl bg-[#fff1ef] px-3 py-2 text-xs font-medium text-[#b74a3d]">{error}</p>}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <Dialog.Close asChild>
-                <button type="button" className="h-10 rounded-xl px-4 text-[13px] font-semibold text-[#697688] hover:bg-[#f4f6f9]">
-                  Cancel
-                </button>
-              </Dialog.Close>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#4667e8] px-4 text-[13px] font-bold text-white transition hover:bg-[#3352cc] disabled:cursor-not-allowed disabled:opacity-70"
-              >
-                {saving ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />}
-                {saving ? "Creating…" : "Create course"}
-              </button>
-            </div>
-          </form>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? <Loader2 className="animate-spin" /> : <Plus />}
+              Create course
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
 }

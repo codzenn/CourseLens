@@ -101,12 +101,11 @@ trace privacy details.
 ## Backend API
 
 The FastAPI backend exposes versioned, owner-scoped course management, subtitle
-upload/ingestion jobs, and grounded course chat under `/api/v1`. Configure
-`API_BEARER_TOKEN` and `API_OWNER_ID`; protected API requests fail closed if
-either is absent. The current authentication principal is single-owner and is
-not a multi-user identity provider. See [backend API documentation](./docs/backend-api.md)
-for endpoints, upload limits, job retry behavior, migration/backfill guidance,
-and SSE event format.
+upload/ingestion jobs, and grounded course chat under `/api/v1`. Configure an
+OIDC issuer, API audience, and JWKS URL; protected requests fail closed until
+these are valid. User identities are mapped by verified `(issuer, subject)`
+claims, never a request-supplied user ID. See the [backend API guide](./docs/backend-api.md)
+and [production readiness guide](./docs/production-readiness.md).
 
 ## Frontend
 
@@ -114,9 +113,8 @@ The Next.js app lives in [`frontend/`](./frontend/README.md). It provides a
 course library, section and lesson organization, subtitle upload/indexing
 progress, and course-scoped chat with verified source cards.
 
-The frontend server proxies requests to FastAPI and injects `API_BEARER_TOKEN`
-server-side. Copy the token from the repository-root `.env` into
-`frontend/.env.local`; never expose it with a `NEXT_PUBLIC_` variable. See the
-[frontend setup guide](./frontend/README.md) for development and test commands.
-The current frontend is private/single-owner only; require real user
-authentication or a trusted access gateway before exposing it publicly.
+The frontend server uses Auth.js with generic OIDC sign-in and forwards the
+user's API access token server-side; it never exposes that token to browser
+JavaScript. Configure the OIDC client, API audience, `AUTH_SECRET`, and backend
+URL in `frontend/.env.local`. See the [frontend setup guide](./frontend/README.md)
+for local development.

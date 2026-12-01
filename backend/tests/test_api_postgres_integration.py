@@ -1,5 +1,6 @@
 import asyncio
 import os
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,12 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.answering.models import GroundedAnswer
 from app.api.errors import APIError
+from app.api.oidc import resolve_user_id
+from app.api.rate_limit import enforce_rate_limit
 from app.api.schemas import ChatRequest, UploadManifestItem
 from app.api.services.chat import ChatApplicationService
 from app.api.services.courses import CourseApplicationService
 from app.api.services.uploads import (
     SubtitleUpload,
     SubtitleUploadApplicationService,
+    requeue_stale_ingestion_jobs,
 )
 from app.models import ChatMessage, Course, Lesson, Section
 
@@ -72,7 +76,37 @@ def test_postgresql_api_ownership_upload_deduplication_chat_and_rollback():
                     assert postgres_version // 10000 == 17
                     assert pgvector_version == "0.8.7"
 
-                    owner_a, owner_b = uuid4(), uuid4()
+                    await session.commit()
+                    owner_a = (
+                        await resolve_user_id(
+                            session,
+                            "https://identity.example/",
+                            f"student-{uuid4()}",
+                        )
+                    ).id
+                    owner_b = (
+                        await resolve_user_id(
+                            session,
+                            "https://identity.example/",
+                            f"student-{uuid4()}",
+                        )
+                    ).id
+                    stable_user_a = await resolve_user_id(
+                        session,
+                        "https://identity.example/",
+                        "stable-subject",
+                    )
+                    stable_user_b = await resolve_user_id(
+                        session,
+                        "https://identity.example/",
+                        "stable-subject",
+                    )
+                    assert stable_user_a.id == stable_user_b.id
+                    await enforce_rate_limit(session, owner_a, "test", 2)
+                    await enforce_rate_limit(session, owner_a, "test", 2)
+                    with pytest.raises(APIError) as rate_limited:
+                        await enforce_rate_limit(session, owner_a, "test", 2)
+                    assert rate_limited.value.status_code == 429
                     course_a = Course(
                         owner_id=owner_a,
                         title="API isolation A",
@@ -124,6 +158,12 @@ def test_postgresql_api_ownership_upload_deduplication_chat_and_rollback():
                     assert first_reused == 0
                     assert second_reused == 1
                     assert first_jobs[0].id == second_jobs[0].id
+                    first_jobs[0].status = "processing"
+                    first_jobs[0].updated_at = datetime.now(UTC) - timedelta(minutes=31)
+                    await session.commit()
+                    assert await requeue_stale_ingestion_jobs(session) == 1
+                    await session.refresh(first_jobs[0])
+                    assert first_jobs[0].status == "queued"
 
                     chat_service = ChatApplicationService(
                         retrieval_service=AbstainingRetrievalService(),

@@ -1,66 +1,98 @@
-import Link from "next/link";
-import { BookOpen, CircleHelp, LayoutDashboard, Sparkles } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode } from "react"
+import Link from "next/link"
+import { ArrowUpRight, Library, UserRound } from "lucide-react"
+
+import { Brand } from "@/components/brand"
+import { SignOutButton } from "@/components/sign-out-button"
+import { ThemeToggle } from "@/components/theme-toggle"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+
+function AccountMenu() {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="rounded-full"
+          aria-label="Account menu"
+        >
+          <UserRound />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44">
+        <DropdownMenuLabel>Signed in</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <SignOutButton />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-[#f7f8fa] lg:flex">
-      <aside className="hidden w-63.5 shrink-0 border-r border-[#e8ebf0] bg-white lg:flex lg:flex-col">
-        <Link href="/" className="flex items-center gap-3 px-7 py-7" aria-label="CourseLens home">
-          <span className="grid size-10 place-items-center rounded-[14px] bg-[#edf1ff] text-[#4667e8]">
-            <BookOpen size={21} strokeWidth={2.2} />
-          </span>
-          <span className="text-[17px] font-bold tracking-[-0.04em] text-[#202b3a]">
-            Course<span className="text-[#4667e8]">Lens</span>
-          </span>
-        </Link>
+    <div className="workspace-layout">
+      <aside className="workspace-sidebar fixed inset-y-0 left-0 z-30 hidden w-68 flex-col border-r border-border px-5 py-6 lg:flex">
+        <Brand href="/library" />
 
-        <div className="px-4 pt-3">
-          <p className="px-3 pb-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#a2aab6]">
-            Workspace
-          </p>
-          <nav aria-label="Main navigation" className="space-y-1">
+        <div className="mt-12">
+          <p className="eyebrow px-3">Study space</p>
+          <nav aria-label="Workspace navigation" className="mt-3 flex flex-col gap-1">
             <Link
-              href="/"
-              className="flex h-11 items-center gap-3 rounded-xl bg-[#f0f3ff] px-3 text-[13px] font-semibold text-[#3e5fdf] transition-colors hover:bg-[#e9edff]"
+              href="/library"
+              className="flex items-center gap-3 rounded-xl bg-accent px-3 py-2.5 text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent/75"
             >
-              <LayoutDashboard size={17} />
+              <Library className="size-[1.05rem]" />
               Course library
             </Link>
           </nav>
         </div>
 
-        <div className="mt-auto px-5 pb-5">
-          <div className="rounded-2xl border border-[#e8ebf0] bg-[#fafbfc] p-4">
-            <div className="mb-3 grid size-8 place-items-center rounded-lg bg-[#edf1ff] text-[#4667e8]">
-              <Sparkles size={16} />
-            </div>
-            <p className="text-[12px] font-semibold text-[#303b4b]">Learn with clarity</p>
-            <p className="mt-1 text-[11px] leading-5 text-[#8490a0]">
-              Answers stay grounded in the lessons you upload.
-            </p>
-          </div>
-          <p className="mt-4 flex items-center gap-2 px-2 text-[10px] font-medium text-[#a0a8b4]">
-            <CircleHelp size={13} />
-            Private learning workspace
+        <div className="mt-auto rounded-2xl border border-border bg-background p-4">
+          <span className="grid size-9 place-items-center rounded-xl bg-accent text-primary">
+            <span className="font-display text-sm font-semibold">S/V</span>
+          </span>
+          <p className="mt-3 text-sm font-semibold">Bring your course to life</p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            Add SRT or VTT transcripts, then ask questions grounded in your lessons.
           </p>
+          <Link
+            href="/#how-it-works"
+            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+          >
+            See how it works <ArrowUpRight className="size-3.5" />
+          </Link>
+        </div>
+
+        <div className="mt-5 flex items-center justify-between border-t border-border pt-4">
+          <span className="text-xs text-muted-foreground">CourseLens workspace</span>
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <AccountMenu />
+          </div>
         </div>
       </aside>
 
-      <div className="min-w-0 flex-1">
-        <div className="flex h-15 items-center justify-between border-b border-[#e8ebf0] bg-white px-5 lg:hidden">
-          <Link href="/" className="flex items-center gap-2.5 font-bold tracking-[-0.04em]">
-            <span className="grid size-8 place-items-center rounded-[11px] bg-[#edf1ff] text-[#4667e8]">
-              <BookOpen size={17} />
-            </span>
-            <span>Course<span className="text-[#4667e8]">Lens</span></span>
-          </Link>
-          <Link href="/" className="text-xs font-semibold text-[#667385]">
-            My courses
-          </Link>
-        </div>
-        <main className="min-h-[calc(100vh-60px)] lg:min-h-screen">{children}</main>
+      <div className="workspace-content min-h-dvh lg:pl-68">
+        <header className="site-header sticky top-0 z-20 flex h-16 items-center justify-between px-4 sm:px-7 lg:hidden">
+          <Brand href="/library" />
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <AccountMenu />
+          </div>
+        </header>
+        <main className="min-h-[calc(100dvh-4rem)]">{children}</main>
+        <footer className="border-t border-border/80 px-5 py-4 text-center text-xs text-muted-foreground lg:px-10">
+          CourseLens · Learn from the source, not the search.
+        </footer>
       </div>
     </div>
-  );
+  )
 }

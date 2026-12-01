@@ -1,5 +1,6 @@
 import json
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -16,12 +17,17 @@ class FakeResult:
     def scalar_one_or_none(self):
         return self.value
 
+    def one(self):
+        return self.value
+
 
 class FakeSession:
     def __init__(self, course_id):
         self.course_id = course_id
 
     async def execute(self, _statement):
+        if getattr(_statement, "is_insert", False):
+            return FakeResult((datetime.now(UTC), 1))
         return FakeResult(self.course_id)
 
     async def commit(self):

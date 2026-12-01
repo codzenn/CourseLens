@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from uuid import UUID as PythonUUID
 
-from sqlalchemy import String, Text
+from sqlalchemy import ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -20,6 +20,11 @@ class Course(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     owner_id: Mapped[PythonUUID | None] = mapped_column(
         UUID(as_uuid=True),
+        ForeignKey(
+            "users.id",
+            name="fk_courses_owner_id_users",
+            ondelete="RESTRICT",
+        ),
         nullable=True,
         index=True,
     )

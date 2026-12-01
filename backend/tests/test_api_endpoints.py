@@ -1,7 +1,6 @@
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
 from app.api.dependencies import get_current_owner, get_db_session, get_settings
 from app.api.v1.routes.courses import get_course_service
@@ -10,19 +9,19 @@ from app.main import app
 from app.models import Course
 
 
-def test_invalid_bearer_token_is_rejected_with_standard_error_envelope():
+def test_missing_bearer_token_is_rejected_with_standard_error_envelope():
     original_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_settings] = lambda: settings.model_copy(
         update={
-            "api_bearer_token": SecretStr("correct-secret-token"),
-            "api_owner_id": uuid4(),
+            "oidc_issuer": "https://issuer.example/",
+            "oidc_audience": "courselens-api",
+            "oidc_jwks_url": "https://issuer.example/.well-known/jwks.json",
         }
     )
     try:
         with TestClient(app) as client:
             response = client.get(
                 "/api/v1/courses",
-                headers={"Authorization": "Bearer incorrect"},
             )
     finally:
         app.dependency_overrides = original_overrides
@@ -32,10 +31,14 @@ def test_invalid_bearer_token_is_rejected_with_standard_error_envelope():
     assert response.headers["www-authenticate"] == "Bearer"
 
 
-def test_api_fails_closed_when_owner_authentication_is_unconfigured():
+def test_api_fails_closed_when_oidc_authentication_is_unconfigured():
     original_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_settings] = lambda: settings.model_copy(
-        update={"api_bearer_token": None, "api_owner_id": None}
+        update={
+            "oidc_issuer": None,
+            "oidc_audience": None,
+            "oidc_jwks_url": None,
+        }
     )
     try:
         with TestClient(app) as client:
@@ -44,7 +47,7 @@ def test_api_fails_closed_when_owner_authentication_is_unconfigured():
         app.dependency_overrides = original_overrides
 
     assert response.status_code == 503
-    assert response.json()["error"]["code"] == "api_auth_not_configured"
+    assert response.json()["error"]["code"] == "oidc_auth_not_configured"
 
 
 def test_course_create_route_uses_injected_service_and_response_envelope():

@@ -1,43 +1,55 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest"
+
 import {
-  excerptFromText,
-  formatBytes,
   formatDuration,
   formatTimestamp,
-  validateSubtitleFiles,
-} from "@/lib/format";
+  formatTimestampRange,
+  resolveVideoLink,
+  toSeconds,
+} from "@/lib/format"
 
 describe("formatTimestamp", () => {
-  it("formats millisecond timestamps without wrapping long lessons", () => {
-    expect(formatTimestamp(0)).toBe("00:00:00");
-    expect(formatTimestamp(90_061_999)).toBe("25:01:01");
-  });
+  it("renders HH:MM:SS with zero padding", () => {
+    expect(formatTimestamp(0)).toBe("00:00:00")
+    expect(formatTimestamp(5_000)).toBe("00:00:05")
+    expect(formatTimestamp(3_723_000)).toBe("01:02:03")
+  })
 
-  it("rejects invalid timestamps instead of presenting a misleading citation", () => {
-    expect(() => formatTimestamp(-1)).toThrow(RangeError);
-    expect(() => formatTimestamp(Number.NaN)).toThrow(RangeError);
-  });
-});
+  it("treats invalid or negative values as zero", () => {
+    expect(formatTimestamp(-1)).toBe("00:00:00")
+    expect(formatTimestamp(Number.NaN)).toBe("00:00:00")
+  })
+})
 
-describe("subtitle upload validation", () => {
-  it("accepts supported subtitle files within the documented limits", () => {
-    const file = new File(["subtitle content"], "lesson.srt", { type: "text/plain" });
-    expect(validateSubtitleFiles([file])).toBeNull();
-  });
+describe("formatTimestampRange", () => {
+  it("joins start and end with an en dash", () => {
+    expect(formatTimestampRange(42_000, 68_000)).toBe("00:00:42 – 00:01:08")
+  })
+})
 
-  it("rejects unsupported extensions and per-file size violations", () => {
-    expect(validateSubtitleFiles([new File(["x"], "notes.txt")])).toContain("not an SRT or VTT");
-    const tooLarge = new File([new Uint8Array(5_000_001)], "large.vtt");
-    expect(validateSubtitleFiles([tooLarge])).toContain("exceeds the 5 MB");
-  });
-});
+describe("formatDuration", () => {
+  it("returns null for missing durations", () => {
+    expect(formatDuration(null)).toBeNull()
+    expect(formatDuration(0)).toBeNull()
+  })
 
-describe("display helpers", () => {
-  it("formats durations, sizes, and excerpt boundaries", () => {
-    expect(formatDuration(null)).toBe("Duration pending");
-    expect(formatDuration(3_600_000)).toBe("01:00:00");
-    expect(formatBytes(45_000)).toBe("45 KB");
-    expect(excerptFromText("  a   transcript\nexcerpt  ")).toBe("a transcript excerpt");
-    expect(excerptFromText("0123456789", 6)).toBe("012345…");
-  });
-});
+  it("formats minutes and hours readably", () => {
+    expect(formatDuration(45_000)).toBe("45s")
+    expect(formatDuration(724_000)).toBe("12m 04s")
+    expect(formatDuration(3_780_000)).toBe("1h 03m")
+  })
+})
+
+describe("resolveVideoLink", () => {
+  it("deep-links an http(s) video url to the citation second", () => {
+    const link = resolveVideoLink({ video_url: "https://cdn.example.com/lecture.mp4" }, 95_000)
+    expect(link).toBe("https://cdn.example.com/lecture.mp4#t=95")
+    expect(toSeconds(95_000)).toBe(95)
+  })
+
+  it("never invents a url when metadata has no usable link", () => {
+    expect(resolveVideoLink({}, 1_000)).toBeNull()
+    expect(resolveVideoLink({ video_url: "not a url" }, 1_000)).toBeNull()
+    expect(resolveVideoLink({ video_url: "ftp://example.com/a.mp4" }, 1_000)).toBeNull()
+  })
+})

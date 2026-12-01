@@ -6,21 +6,25 @@ The versioned API is served under `/api/v1`; interactive OpenAPI is available at
 
 ## Authentication and ownership
 
-Every `/api/v1` resource endpoint requires `Authorization: Bearer <token>`.
-Configure `API_BEARER_TOKEN` and `API_OWNER_ID`; when either is missing, protected
-requests fail closed. This milestone implements a **single-owner deployment
-principal**, not a multi-user identity provider. Course, upload, conversation,
-and message queries are constrained to that principal's owner ID. Course UUIDs
-are identifiers, never authorization.
+Every `/api/v1` resource endpoint requires an OIDC-signed bearer access token.
+Set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `OIDC_JWKS_URL`; optionally configure
+`OIDC_ALLOWED_ALGORITHMS` (asymmetric RSA/ECDSA only) and clock skew. The API
+checks the signature, exact issuer, audience, expiration, and non-empty subject
+against provider signing keys. A verified `(issuer, subject)` maps to a local
+`users.id`. The API ignores request-supplied identity fields.
 
-The ownership migration leaves legacy `courses.owner_id` values `NULL`, so
-existing courses are intentionally inaccessible through the API until an
-administrator assigns each one to the correct owner. Do not assign all existing
-courses blindly in a multi-owner environment. Before any public exposure,
-replace the single shared token with a real identity provider, map authenticated
-subject IDs to owner IDs, and backfill ownership under an audited policy. The
-included single-owner bearer configuration is for local/private single-tenant
-use only.
+Course, section, lesson, upload-job, conversation, and message queries remain
+scoped to the local user ID. Unknown and cross-owner resources return the same
+not-found response. Course UUIDs are identifiers, never authorization.
+Authenticated requests use PostgreSQL-backed fixed-window rate limits (defaults:
+600 general, 30 chat, and 10 upload requests per minute per user). Add network
+and edge limits at the ingress for your threat model.
+
+The ownership migration adds local users and `NOT VALID` owner foreign keys.
+Historical owner references are not rewritten or assumed to belong to the
+first user; new writes are checked by PostgreSQL. Verify any legacy records
+against trusted identity records and perform a reviewed, audited backfill before
+making them available. Never map accounts based only on matching email.
 
 ## Course and section management
 
@@ -58,19 +62,16 @@ use only.
 Default limits are 5 MB per file, 20 MB per batch, and 10 files. File names are
 reduced to printable basenames; they are metadata only and never filesystem
 paths. Validated content is SHA-256 deduplicated per course. Each unique file
-creates one lesson and one database-backed job; the background work reuses the
-existing parser, chunker, Qwen embedder, and atomic lesson ingestion service.
-Source payloads are cleared after success and retained for retry after failure.
+creates one lesson and one database-backed job; a separately deployed polling
+worker reuses the existing parser, chunker, Qwen embedder, and atomic lesson
+ingestion service. Source payloads are cleared after success and retained for
+retry after failure.
 
 Poll `GET /api/v1/courses/{course_id}/ingestion-jobs/{job_id}` for status and
 progress. Retry a failed job with
-`POST /api/v1/courses/{course_id}/ingestion-jobs/{job_id}/retry`. The initial
-worker uses FastAPI background tasks (no external queue); job state and payloads
-are persisted in PostgreSQL, but a process crash can leave a job queued or
-processing until manually retried. Processing jobs with no progress for 30
-minutes can be retried. Deployments needing automatic crash recovery
-or multiple independent workers should move processing to a dedicated database
-poller/worker before scaling out.
+`POST /api/v1/courses/{course_id}/ingestion-jobs/{job_id}/retry`. PostgreSQL
+acts as a durable queue; atomic claims allow multiple worker replicas. Jobs with
+no progress for 30 minutes are recovered by the worker.
 
 ## Chat and streaming
 
@@ -96,7 +97,9 @@ answer, along with lesson, section, and timestamp metadata.
 
 ## Operations and tests
 
-Apply Alembic migrations before starting the API:
+Apply Alembic migrations as a one-off controlled deployment step before
+starting API replicas. For production Compose, follow
+[`production-readiness.md`](./production-readiness.md).
 
 ```bash
 cd backend
@@ -104,7 +107,9 @@ uv run --frozen alembic upgrade head
 uv run --frozen --group dev uvicorn app.main:app --reload
 ```
 
-Use the configured API bearer token for requests. The existing PostgreSQL
-integration-test requirements still apply; tests using API dependency overrides
-do not prove PostgreSQL behavior. The background task runner is process-local
-and intended for an initial single-process deployment.
+Register the frontend redirect URI
+`https://<frontend-host>/api/auth/callback/courselens-oidc` with the identity
+provider. The frontend sends an API-audience access token to this API. The
+PostgreSQL integration tests require an isolated, migrated PostgreSQL
+17/pgvector 0.8.7 database; dependency-overridden API tests do not prove
+database persistence.
