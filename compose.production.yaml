@@ -1,9 +1,13 @@
 x-backend-database-env: &backend-database-env
   POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
   POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+  POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
   POSTGRES_HOST: db
   POSTGRES_PORT: "5432"
+
+secrets:
+  postgres_password:
+    environment: POSTGRES_PASSWORD
 
 services:
   db:
@@ -12,7 +16,8 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
     volumes:
       - courselens_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -31,6 +36,7 @@ services:
     command: ["alembic", "upgrade", "head"]
     environment:
       <<: *backend-database-env
+    secrets: [postgres_password]
     depends_on:
       db:
         condition: service_healthy
@@ -54,6 +60,7 @@ services:
     volumes:
       - courselens_model_cache:/var/cache/huggingface
       - courselens_trace_data:/var/log/courselens
+    secrets: [postgres_password]
     depends_on:
       db:
         condition: service_healthy
@@ -83,6 +90,7 @@ services:
       HF_HOME: /var/cache/huggingface
     volumes:
       - courselens_model_cache:/var/cache/huggingface
+    secrets: [postgres_password]
     depends_on:
       db:
         condition: service_healthy

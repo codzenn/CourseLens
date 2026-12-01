@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -22,7 +22,8 @@ class Settings(BaseSettings):
     # PostgreSQL configuration
     postgres_db: str
     postgres_user: str
-    postgres_password: SecretStr
+    postgres_password: SecretStr | None = None
+    postgres_password_file: Path | None = None
 
     postgres_host: str = "127.0.0.1"
 
@@ -101,10 +102,28 @@ class Settings(BaseSettings):
     rag_trace_path: Path = PROJECT_ROOT / "var" / "rag-traces.jsonl"
     rag_trace_include_content: bool = False
 
+    @model_validator(mode="before")
+    @classmethod
+    def load_postgres_password_file(cls, values: object) -> object:
+        if not isinstance(values, dict):
+            return values
+        if values.get("postgres_password"):
+            return values
+        password_file = values.get("postgres_password_file")
+        if password_file:
+            values["postgres_password"] = Path(password_file).read_text(
+                encoding="utf-8"
+            ).strip()
+        if not values.get("postgres_password"):
+            raise ValueError("POSTGRES_PASSWORD or POSTGRES_PASSWORD_FILE is required")
+        return values
+
     @property
     def database_url(self) -> URL:
         """Build a safely escaped async PostgreSQL URL."""
 
+        if self.postgres_password is None:
+            raise ValueError("POSTGRES_PASSWORD or POSTGRES_PASSWORD_FILE is required")
         return URL.create(
             drivername="postgresql+asyncpg",
             username=self.postgres_user,
