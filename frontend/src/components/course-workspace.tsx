@@ -169,42 +169,56 @@ export function CourseWorkspace({ courseId }: { courseId: string }) {
     () => jobs.filter((job) => !TERMINAL.includes(job.status)),
     [jobs],
   )
+  const activeJobIds = activeJobs.map((job) => job.id).join(",")
 
   // Poll non-terminal jobs until they settle, then refresh the course tree.
   useEffect(() => {
-    if (!activeJobs.length) return
+    if (!activeJobIds) return
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const jobIds = activeJobIds.split(",")
     const tick = async () => {
       const results = await Promise.allSettled(
-        activeJobs.map((job) => courseApi.getIngestionJob(courseId, job.id)),
+        jobIds.map((jobId) => courseApi.getIngestionJob(courseId, jobId)),
       )
       if (cancelled) return
-      const settled: IngestionJob[] = []
+
+      const updates = new Map<string, IngestionJob>()
       let allDone = true
       results.forEach((result, index) => {
         if (result.status === "fulfilled") {
-          settled.push(result.value)
+          const jobId = jobIds[index]
+          if (jobId) updates.set(jobId, result.value)
           if (!TERMINAL.includes(result.value.status)) allDone = false
         } else {
-          settled.push(activeJobs[index])
           allDone = false
         }
       })
       setJobs((current) =>
-        current.map((job) => settled.find((updated) => updated.id === job.id) ?? job),
+        current.map((job) => updates.get(job.id) ?? job),
       )
       if (allDone) {
-        setCourse(await courseApi.getCourse(courseId).catch(() => null))
-        toast.success("Indexing finished")
+        try {
+          setCourse(await courseApi.getCourse(courseId))
+          toast.success("Indexing finished")
+        } catch (caught) {
+          toast.error(
+            caught instanceof ApiError
+              ? caught.message
+              : "Indexing finished, but the course could not be refreshed.",
+          )
+        }
+        return
       }
+
+      timer = setTimeout(() => void tick(), 2000)
     }
-    const timer = setInterval(() => void tick(), 2000)
     void tick()
     return () => {
       cancelled = true
-      clearInterval(timer)
+      if (timer) clearTimeout(timer)
     }
-  }, [activeJobs, courseId])
+  }, [activeJobIds, courseId])
 
   const handleUploaded = (created: IngestionJob[], sections: Section[]) => {
     setJobs((current) => [...created, ...current])

@@ -18,13 +18,12 @@ type RevealProps = {
  */
 export function Reveal({ children, className, delay = 0, as = "div" }: RevealProps) {
   const ref = useRef<HTMLElement | null>(null)
-  const [visible, setVisible] = useState(false)
+  const [visible, setVisible] = useState(true)
   const Tag = as
 
   useEffect(() => {
     const node = ref.current
     if (!node || typeof IntersectionObserver === "undefined") {
-      setVisible(true)
       return
     }
     const observer = new IntersectionObserver(
@@ -33,6 +32,8 @@ export function Reveal({ children, className, delay = 0, as = "div" }: RevealPro
           if (entry.isIntersecting) {
             setVisible(true)
             observer.disconnect()
+          } else {
+            setVisible(false)
           }
         }
       },
