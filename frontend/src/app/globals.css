@@ -223,17 +223,6 @@
   box-shadow: 0 12px 24px -12px rgb(31 77 63 / 72%);
 }
 
-.marketing-cta.marketing-cta-light {
-  border-color: rgb(255 255 255 / 28%);
-  background: #e1edce;
-  box-shadow: none;
-  color: #203b33;
-}
-
-.marketing-cta.marketing-cta-light:hover {
-  background: #f3f6eb;
-}
-
 .marketing-cta-secondary {
   border-color: var(--border);
   background: var(--card);
@@ -439,26 +428,7 @@
   padding-top: 1.2rem;
 }
 
-.process-step {
-  position: relative;
-  border-top: 1px solid var(--border);
-  padding-top: 1.35rem;
-}
 
-.process-step::before {
-  position: absolute;
-  top: -2px;
-  left: 0;
-  width: 2.2rem;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--primary);
-  content: "";
-}
-
-.eyebrow.inverse {
-  color: #b5d7a3;
-}
 
 .chat-page {
   width: min(100%, 76rem);

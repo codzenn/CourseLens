@@ -26,6 +26,8 @@ playwright-report/
 
 # Local backups
 frontend-backup-*.tar.gz
+/frontend/scene-120.mp4
+/frontend/scene-120-narrated.mp4
 
 # Operating system
 .DS_Store
