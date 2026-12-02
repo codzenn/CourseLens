@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useRef, useState, type DragEvent } from "react"
-import { FileText, Loader2, Trash2, UploadCloud } from "lucide-react"
+import { Loader2, UploadCloud } from "lucide-react"
 import { toast } from "sonner"
 
 import { ApiError, courseApi, uploadLessons, type ManifestLesson } from "@/lib/api"
@@ -13,6 +13,7 @@ import {
   defaultLessonTitle,
   validateFiles,
 } from "@/lib/upload"
+import { TranscriptFileRows } from "@/components/transcript-file-rows"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -213,35 +214,15 @@ export function UploadDialog({ course, open, onOpenChange, onUploaded }: UploadD
 
           {files.length ? (
             <div className="max-h-64 overflow-y-auto rounded-2xl border border-border">
-              <ul className="divide-y divide-border">
-                {files.map((item, index) => (
-                  <li key={`${item.file.name}-${index}`} className="flex items-center gap-3 p-3">
-                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                      <FileText className="size-4" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <Input
-                        value={item.title}
-                        onChange={(event) => renameFile(index, event.target.value)}
-                        aria-label={`Lesson title for ${item.file.name}`}
-                        className="h-8"
-                      />
-                      <p className="mt-1 truncate text-xs text-muted-foreground">
-                        {item.file.name} · {formatBytes(item.file.size)}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remove ${item.file.name}`}
-                      onClick={() => removeFile(index)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
+              <TranscriptFileRows
+                items={files.map(({ file, title }) => ({
+                  title,
+                  fileName: file.name,
+                  size: formatBytes(file.size),
+                }))}
+                onRename={renameFile}
+                onRemove={removeFile}
+              />
             </div>
           ) : null}
 

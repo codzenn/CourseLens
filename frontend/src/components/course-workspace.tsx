@@ -52,7 +52,7 @@ function JobStatusBadge({ job }: { job: IngestionJob }) {
   )
 }
 
-function IngestionPanel({
+export function IngestionPanel({
   jobs,
   lessonTitles,
   onRetry,

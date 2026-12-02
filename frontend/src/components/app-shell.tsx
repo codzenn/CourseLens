@@ -3,6 +3,7 @@ import Link from "next/link"
 import { ArrowUpRight, Library, UserRound } from "lucide-react"
 
 import { Brand } from "@/components/brand"
+import { HowItWorksVideoDialog } from "@/components/how-it-works-video-dialog"
 import { SignOutButton } from "@/components/sign-out-button"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
@@ -63,12 +64,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             Add SRT or VTT transcripts, then ask questions grounded in your lessons.
           </p>
-          <Link
-            href="/#how-it-works"
-            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+          <HowItWorksVideoDialog
+            triggerLabel="See how it works"
+            triggerClassName="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
           >
             See how it works <ArrowUpRight className="size-3.5" />
-          </Link>
+          </HowItWorksVideoDialog>
         </div>
 
         <div className="mt-5 flex items-center justify-between border-t border-border pt-4">

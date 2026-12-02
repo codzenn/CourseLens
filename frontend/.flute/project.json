@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "projectId": "6a7717fd-a6e5-4902-b7ce-a3d13b5c6e71",
+  "entry": "src/app/flute/page.jsx",
+  "packageManager": "npm",
+  "adapter": "next-app"
+}
